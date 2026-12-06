@@ -123,7 +123,15 @@ public static class TextProbe {
     static void Send(object o) { lock(io) { Console.WriteLine(json.Serialize(o));Console.Out.Flush(); } }
     static string WindowTitle(IntPtr h) { var s=new StringBuilder(1000);GetWindowText(h,s,1000);return s.ToString(); }
     static string ClassName(IntPtr h) { var s=new StringBuilder(300);GetClassName(h,s,300);return s.ToString(); }
-    static string ProcessName(uint pid) { try{return Process.GetProcessById((int)pid).ProcessName;}catch{return "";} }
+    static string ProcessName(uint pid) { try{using(var p=Process.GetProcessById((int)pid))return p.ProcessName;}catch{return "";} }
+    // The VLC scan runs several times a second over every window: asking Windows for each
+    // process name every time costs more CPU than everything else, so names are remembered briefly.
+    static Dictionary<uint,string> nameCache=new Dictionary<uint,string>();
+    static int nameCacheTime=Environment.TickCount;
+    static string CachedProcessName(uint pid){
+        if(unchecked(Environment.TickCount-nameCacheTime)>15000){nameCache.Clear();nameCacheTime=Environment.TickCount;}
+        string name;if(!nameCache.TryGetValue(pid,out name)){name=ProcessName(pid);nameCache[pid]=name;}return name;
+    }
     static bool AttachOwner(long window,long owner,int allowedPid){var child=new IntPtr(window);var parent=new IntPtr(owner);uint pid,parentPid;GetWindowThreadProcessId(child,out pid);GetWindowThreadProcessId(parent,out parentPid);if(pid!=(uint)allowedPid||ProcessName(parentPid)!="vlc")return false;SetWindowLongPtr(child,-8,parent);return GetWindowLongPtr(child,-8)==parent;}
     static bool Contains(Rect r,POINT p) {return !r.IsEmpty&&r.Width>0&&r.Height>0&&p.X>=r.Left&&p.X<r.Right&&p.Y>=r.Top&&p.Y<r.Bottom;}
     static Rect HitRect(TextPatternRange r,POINT p) {
@@ -218,7 +226,7 @@ public static class TextProbe {
         var windows=new List<object>();
         EnumWindows((h,arg)=>{
             if(!IsWindowVisible(h)||IsIconic(h))return true;
-            uint pid;GetWindowThreadProcessId(h,out pid);if(ProcessName(pid)!="vlc")return true;
+            uint pid;GetWindowThreadProcessId(h,out pid);if(CachedProcessName(pid)!="vlc")return true;
             RECT r;GetClientRect(h,out r);POINT p=new POINT();ClientToScreen(h,ref p);
             IntPtr video=IntPtr.Zero;int best=0;
             EnumChildWindows(h,(child,a)=>{
@@ -278,6 +286,7 @@ public static class TextProbe {
         Send(new{kind="ready",protocol=1});
         int lx=Int32.MinValue,ly=0,px=Int32.MinValue,py=0;long gesture=0;bool previousShift=false,previousEsc=false,previousMouse=false;int lastWindows=Environment.TickCount-1000,lastHeart=Environment.TickCount-1000;
         IntPtr previousForeground=GetForegroundWindow();
+        int idleX=Int32.MinValue,idleY=0,lastActive=Environment.TickCount;
         while(!exit) {
             POINT p;GetCursorPos(out p);
             IntPtr fg=GetForegroundWindow();if(fg!=previousForeground){uint fpid;GetWindowThreadProcessId(fg,out fpid);Send(new{kind="foreground",pid=fpid,hwnd=fg.ToInt64()});previousForeground=fg;}
@@ -299,7 +308,9 @@ public static class TextProbe {
             int now=Environment.TickCount;
             if(unchecked(now-lastWindows)>300){Send(VlcWindows());lastWindows=now;}
             if(unchecked(now-lastHeart)>1000){Send(new{kind="heartbeat",busy=busy});lastHeart=now;}
-            Thread.Sleep(25);
+            // Fast checks only while something is happening; when everything is still, check less often.
+            if(p.X!=idleX||p.Y!=idleY||shift||shiftTap||mouse||esc||escapeTap){idleX=p.X;idleY=p.Y;lastActive=now;}
+            Thread.Sleep(unchecked(now-lastActive)>2000?60:25);
         }
         if(hookThreadId!=0)PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);
     }
