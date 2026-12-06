@@ -25,7 +25,31 @@ test('suggested dictionaries are recognised by title, including older names',()=
   assert.equal(suggestedDictionaries.length,8);assert(suggestedDictionaries.every(d=>/^https:\/\//.test(d.url)));
   assert.deepEqual(installedIds([{title:'Jitendex.org [2026-04-04]'},{title:'JPDBv2㋕'},{title:'Youtube'},{title:'Jiten'},{title:'Jiten (Drama)'}]).sort(),['jiten','jiten-drama','jiten-youtube','jitendex','jpdb']);
 });
-test('VLC setup: module folder per architecture, vlcrc filter and token, old folders replaced',()=>{
+test('an interrupted import (dictionary with no entries) does not count as installed',()=>{
+  const {installedIds,emptyDictionaries}=require('../setup.cjs');
+  const broken={title:'Jitendex.org [2026-11-23]',counts:{terms:{total:0},termMeta:{total:0},kanji:{total:0},kanjiMeta:{total:0},tagMeta:{total:0},media:{total:0}}};
+  const fine={title:'JMnedict [2026-11-29]',counts:{terms:{total:668037},termMeta:{total:0},kanji:{total:0},kanjiMeta:{total:0},tagMeta:{total:12},media:{total:0}}};
+  assert.deepEqual(installedIds([broken,fine]),['jmnedict']);
+  assert.deepEqual(emptyDictionaries([broken,fine,{title:'Old, no counts'}]).map(d=>d.title),['Jitendex.org [2026-11-23]']);
+  const partial={...fine,title:'BCCWJ',importSuccess:false};
+  assert.deepEqual(emptyDictionaries([partial]).map(d=>d.title),['BCCWJ']);
+  assert.deepEqual(installedIds([partial]),[]);
+});
+test('a dictionary imported twice is broken and offered for repair',()=>{
+  const {emptyDictionaries,installedIds,repairableDictionaries}=require('../setup.cjs');
+  const full={terms:{total:437367},termMeta:{total:0},kanji:{total:0},kanjiMeta:{total:0},tagMeta:{total:46},media:{total:472}};
+  const twice=[{title:'Jitendex.org [2026-11-23]',counts:full},{title:'Jitendex.org [2026-11-23]',counts:full},{title:'JMnedict [2026-11-29]',counts:full}];
+  assert.deepEqual(emptyDictionaries(twice).map(d=>d.title),['Jitendex.org [2026-11-23]','Jitendex.org [2026-11-23]']);
+  assert.deepEqual(installedIds(twice),['jmnedict']);
+  assert.deepEqual(repairableDictionaries(twice).map(d=>d.id),['jitendex']);
+});
+test('only suggested dictionaries are offered for automatic repair',()=>{
+  const {repairableDictionaries}=require('../setup.cjs');
+  const zero={terms:{total:0},termMeta:{total:0},kanji:{total:0},kanjiMeta:{total:0},tagMeta:{total:0},media:{total:0}};
+  assert.deepEqual(repairableDictionaries([{title:'Jitendex.org [2026-11-23]',counts:zero},{title:'My own dictionary',counts:zero}]).map(d=>d.id),['jitendex']);
+});
+// VLC integration is Windows-only (PE headers, VLC_PLUGIN_PATH); not ported to macOS.
+test('VLC setup: module folder per architecture, vlcrc filter and token, old folders replaced',{skip:process.platform!=='win32'},()=>{
   const vlc=require('../vlc-setup.cjs');const path=require('node:path');
   assert.equal(vlc.exeArch(process.execPath),process.arch==='ia32'?'x86':'x64');
   assert.equal(vlc.exeArch(__filename),null);

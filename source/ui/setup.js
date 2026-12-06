@@ -2,7 +2,10 @@
 const $=id=>document.getElementById(id);const host=window.desktopHost;
 const steps=[...document.querySelectorAll('.step')];const pills=[...document.querySelectorAll('.steps li')];
 let current=0,info=null,busy=false,ankiConnected=false;
-const keyLabel={shift:'Shift',ctrl:'Ctrl',alt:'Alt'};
+const isMac=/Macintosh/.test(navigator.userAgent);
+const keyLabel={shift:'Shift',ctrl:isMac?'Control':'Ctrl',alt:isMac?'Option':'Alt'};
+// macOS names the keys Control and Option.
+for(const input of document.querySelectorAll('input[name="key"]')){const kbd=input.parentElement.querySelector('kbd');if(kbd&&keyLabel[input.value])kbd.textContent=keyLabel[input.value];if(isMac&&input.value==='ctrl'){const note=input.parentElement.querySelector('span');if(note){note.dataset.i18n='setup.ctrlMacNote';}}}
 let t=I18N.translator('en'),language='en';
 function setLanguage(next){
   language=I18N.strings[next]?next:'en';t=I18N.translator(language);document.documentElement.lang=language;document.title=t('setup.title');
@@ -22,7 +25,7 @@ function show(index){
   if(index===4)$('final-key').textContent=keyLabel[selectedKey()]||info?.scanKeyLabel||'Shift';
   steps[index].querySelector('input,button')?.focus();
 }
-function setBusy(value,note=''){busy=value;$('next').disabled=value;$('back').disabled=value;$('skip').disabled=value;$('nav-note').textContent=note;}
+function setBusy(value,note=''){busy=value;$('next').disabled=value;$('back').disabled=value;$('skip').disabled=value;$('close-setup').disabled=value;$('nav-note').textContent=note;}
 const installWanted=()=>Boolean(info?.install)&&$('install-app').checked;
 $('install-app').onchange=()=>{$('install-desktop').disabled=!$('install-app').checked;if(current===0)show(0);};
 async function installApp(){
@@ -101,6 +104,16 @@ $('skip').onclick=()=>{if(!busy)show(4);};
 $('anki-check').onclick=()=>checkAnki();
 $('copy-code').onclick=async()=>{try{await navigator.clipboard.writeText('2055492159');$('copy-code').textContent=t('setup.copied');}catch{$('copy-code').textContent=t('setup.copyFail');}};
 document.querySelectorAll('[data-link]').forEach(b=>{b.onclick=()=>host.command('open-link',{id:b.dataset.link});});
-host.onStatus(s=>{if(s.installProgress!==undefined&&busy&&current===0){$('install-bar').value=s.installProgress;$('install-status').textContent=t('setup.installing',{pct:s.installProgress});}const p=s.setupProgress;if(p&&current===2){const part=p.part||0;$('dict-bar').value=Math.round((p.index+part)*100);$('dict-status').className='';$('dict-status').textContent=t(part<0.15?'setup.dictDownloading':'setup.dictProgress',{title:p.title,i:p.index+1,n:p.total,pct:Math.round(part*100)});}});
+// Leave the wizard at any step (not while installing): the main window opens.
+if(!isMac)$('close-setup').hidden=true;
+$('close-setup').onclick=()=>{if(!busy)host.command('finish-setup',{}).catch(()=>{});};
+// macOS: copy Yomitan's dictionaries and settings from a browser profile (re-checked when the window gets focus,
+// e.g. after quitting the browser).
+let browserList=[],browserStatus;
+const renderBrowserImport=()=>BrowserImport.render($('browser-import'),{list:browserList,status:browserStatus,from:'wizard'},t,host,loadBrowserList);
+async function loadBrowserList(){browserList=await host.command('browser-import-list').catch(()=>[]);renderBrowserImport();}
+loadBrowserList();addEventListener('focus',loadBrowserList);
+host.command('status').then(s=>MacPermissions.render($('mac-perms'),s.permissions,t,host)).catch(()=>{});
+host.onStatus(s=>{MacPermissions.render($('mac-perms'),s.permissions,t,host);if(s.browserImport!==browserStatus){browserStatus=s.browserImport;renderBrowserImport();}if(s.installProgress!==undefined&&busy&&current===0){$('install-bar').value=s.installProgress;$('install-status').textContent=t('setup.installing',{pct:s.installProgress});}const p=s.setupProgress;if(p&&current===2){const part=p.part||0;$('dict-bar').value=Math.round((p.index+part)*100);$('dict-status').className='';$('dict-status').textContent=t(part<0.15?'setup.dictDownloading':'setup.dictProgress',{title:p.title,i:p.index+1,n:p.total,pct:Math.round(part*100)});}});
 setLanguage('en');
 loadInfo().then(i=>{setLanguage(i.language);show(0);}).catch(()=>show(0));

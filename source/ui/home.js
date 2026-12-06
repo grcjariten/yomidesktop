@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id);const host=window.desktopHost;
 let t=I18N.translator('en'),language='en',last=null;
 function setLanguage(next){
   language=I18N.strings[next]?next:'en';t=I18N.translator(language);document.documentElement.lang=language;
-  I18N.apply(document,t);$('language').value=language;if(last)update(last);
+  I18N.apply(document,t);if(/Macintosh/.test(navigator.userAgent))$('autostart-label').textContent=t('autostart.mac');$('language').value=language;if(last)update(last);
 }
 function update(s){
   last=s;
@@ -18,7 +18,15 @@ function update(s){
   $('toggle').checked=Boolean(s.enabled);$('toggle-label').textContent=t(s.enabled?'on':'paused');document.body.classList.toggle('paused',!s.enabled);
   $('dictionary-count').textContent=s.dictionaries.length||'—';
   $('dict-description').textContent=s.dictionaries.length?t('dict.count',{n:s.dictionaries.length}):t(s.dictionariesLoaded?'dict.none':'dict.loading');
+  // A dictionary whose import was interrupted is listed but empty: offer to install it again.
+  const broken=s.repairable||[];
+  $('dict-repair').hidden=!broken.length&&!s.setupProgress;
+  $('dict-repair-text').textContent=s.setupProgress?t('dict.repairing',{name:s.setupProgress.title}):t('dict.broken',{names:broken.join(', ')});
+  $('dict-repair-button').hidden=Boolean(s.setupProgress);$('dict-repair-button').textContent=t('dict.repair');
   $('dictionaries').replaceChildren(...s.dictionaries.map(d=>{const li=document.createElement('li');li.textContent=d.title;return li;}));
+  // macOS: the panel shows while a permission is missing.
+  const perms=s.permissions;MacPermissions.render($('mac-perms'),perms&&(!perms.accessibility||!perms.screen)?perms:undefined,t,host);
+  if(s.browserImport!==browserStatus){browserStatus=s.browserImport;renderBrowserImport();}
   $('anki-state').textContent=s.anki;$('ocr-state').textContent=s.ocr||t('ocr.preparing');
 }
 $('language').replaceChildren(...Object.entries(I18N.languages).map(([code,name])=>new Option(name,code)));
@@ -26,6 +34,15 @@ setLanguage('en');
 host.onStatus(update);
 host.command('status').then(s=>{update(s);$('anki-server').value=s.preferences.ankiServer;$('anki-deck').value=s.preferences.ankiDeck;$('autostart').checked=s.preferences.startAtLogin;$('ocr-toggle').checked=s.preferences.ocrEnabled!==false;});
 $('language').onchange=()=>host.command('set-language',{language:$('language').value});
+// macOS names the keys Control and Option.
+if(/Macintosh/.test(navigator.userAgent))for(const [key,label] of [['ctrl','Control'],['alt','Option']]){const b=document.querySelector(`#key-menu button[data-key="${key}"]`);if(b)b.textContent=label;}
+let browserList=[],browserStatus;
+// The manual export guide is only a fallback for browsers the app cannot read directly.
+const renderBrowserImport=()=>{BrowserImport.render($('browser-import'),{list:browserList,status:browserStatus,from:'main'},t,host,loadBrowserList);$('yomitan-import').hidden=browserList.length>0;};
+async function loadBrowserList(){browserList=await host.command('browser-import-list').catch(()=>[]);renderBrowserImport();}
+loadBrowserList();addEventListener('focus',loadBrowserList);
+$('import-open').onclick=()=>host.command('open-backup').catch(()=>{});
+$('dict-repair-button').onclick=()=>{$('dict-repair-button').hidden=true;host.command('repair-dictionaries').catch(()=>{});};
 $('toggle').onchange=()=>host.command('toggle',{enabled:$('toggle').checked});
 const closeKeyMenu=()=>{$('key-menu').hidden=true;$('key-capture').hidden=true;removeEventListener('keydown',captureKey,true);removeEventListener('mousedown',captureMouse,true);};
 $('key-label').onclick=()=>{if($('key-menu').hidden)$('key-menu').hidden=false;else closeKeyMenu();};

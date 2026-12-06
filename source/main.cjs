@@ -4,12 +4,16 @@ const {app,BrowserWindow,session,ipcMain,screen,Tray,Menu,nativeImage,dialog,she
 const fs=require('node:fs');const fsp=fs.promises;const path=require('node:path');const crypto=require('node:crypto');const {spawn}=require('node:child_process');const readline=require('node:readline');
 const {placePopup,validateSource,contained,localAnkiUrl,safeInside}=require('./core.cjs');
 const anki=require('./anki.cjs');
-const {suggestedDictionaries,installedIds,ankiLinks}=require('./setup.cjs');
+const {suggestedDictionaries,installedIds,emptyDictionaries,repairableDictionaries,ankiLinks}=require('./setup.cjs');
 const {PopupSession}=require('./popup-session.cjs');
 const I18N=require('./ui/i18n.js');
 const selfInstall=require('./install.cjs');
+const browserImports=require('./browser-import.cjs');
+const helperProcess=require('./helper-process.cjs');
 const root=process.env.YOMIDESKTOP_ROOT||(app.isPackaged?path.dirname(process.execPath):path.resolve(__dirname,'..'));
-const data=process.env.YOMIDESKTOP_DATA||path.join(root,'data');fs.mkdirSync(data,{recursive:true});
+const isMac=process.platform==='darwin';
+// macOS: never write inside the signed .app bundle (breaks the seal and the permission grants).
+const data=process.env.YOMIDESKTOP_DATA||(isMac&&app.isPackaged?path.join(app.getPath('appData'),'YomiDesktop'):path.join(root,'data'));fs.mkdirSync(data,{recursive:true});
 app.setName('YomiDesktop');app.setPath('userData',path.join(data,'profile'));
 const testMode=process.argv.includes('--self-test');
 let preferences={language:'en',scanKey:'shift',enabled:true,ocrEnabled:true,ankiServer:'http://127.0.0.1:8765',ankiKey:'',ankiDeck:'Yomitan',startAtLogin:false};
@@ -18,7 +22,7 @@ const hadPreferences=fs.existsSync(preferencesFile);
 try{preferences={...preferences,...JSON.parse(fs.readFileSync(preferencesFile,'utf8'))};}catch{}
 // Existing installs skip the setup wizard; a fresh install opens it.
 if(preferences.setupDone===undefined)preferences.setupDone=hadPreferences&&Boolean(preferences.ankiPrepared||fs.existsSync(path.join(data,'dictionary-import.json')));
-const scanKeys={shift:{code:0x10,label:'Shift',yomitan:'shift'},ctrl:{code:0x11,label:'Ctrl',yomitan:'ctrl'},alt:{code:0x12,label:'Alt',yomitan:'alt'}};
+const scanKeys={shift:{code:0x10,label:'Shift',yomitan:'shift'},ctrl:{code:0x11,label:isMac?'Control':'Ctrl',yomitan:'ctrl'},alt:{code:0x12,label:isMac?'Option':'Alt',yomitan:'alt'}};
 const scanKey=()=>preferences.scanKey==='custom'&&preferences.customKey?{code:preferences.customKey.code,label:preferences.customKey.label,yomitan:null}:scanKeys[preferences.scanKey]||scanKeys.shift;
 const t=(key,vars)=>I18N.translator(preferences.language)(key,vars);
 const ankiText=key=>t(key||(preferences.ankiPrepared?'anki.prepared':'anki.todo'));
@@ -37,23 +41,27 @@ Object.assign(status,phase('phase.start'),{anki:ankiText()});
 const popupSession=new PopupSession({visible:()=>popupVisible(),bounds:()=>popup.getBounds(),close:()=>hidePopup()});
 const logFile=path.join(data,'diagnostics.log');
 function log(event,details=''){fs.appendFileSync(logFile,`${new Date().toISOString()} ${event} ${String(details).slice(0,1200)}\n`);}
-function setStatus(update){Object.assign(status,update);if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('desktop:status',status);if(tray)refreshTray();}
+function setStatus(update){if(update.dictionaries)update={...update,repairable:repairableDictionaries(update.dictionaries).map(d=>d.title)};Object.assign(status,update);if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('desktop:status',status);if(tray)refreshTray();}
 function errorMessage(e){return e?.message||String(e);}
 function trustedWindow(e){return [mainWindow,popup,engine,...BrowserWindow.getAllWindows()].some(w=>w&&!w.isDestroyed()&&w.webContents===e.sender&&(/^(file:|chrome-extension:)/.test(e.sender.getURL())));}
 function safeWeb(w){
   w.webContents.setWindowOpenHandler(({url})=>{if(url.startsWith(`chrome-extension://${extensionId}/`)){openEnginePage(url);return {action:'deny'};}if(/^https?:\/\//.test(url))shell.openExternal(url);return {action:'deny'};});
   w.webContents.on('will-navigate',(event,url)=>{if(url.startsWith('file:')&&!/\.html([?#]|$)/i.test(url)){event.preventDefault();return;}// a dropped file must not replace the page or open a "Save as" box
   if(!url.startsWith('file:')&&!url.startsWith(`chrome-extension://${extensionId}/`)){event.preventDefault();if(/^https?:\/\//.test(url))shell.openExternal(url);}});
-  w.webContents.on('render-process-gone',(_event,details)=>{log('renderer-gone',details.reason);if(!shuttingDown){setStatus(phase('phase.restart'));w.webContents.reload();}});
+  w.webContents.on('render-process-gone',(_event,details)=>{log('renderer-gone',details.reason);if(w===engine)dbBusy=false;if(!shuttingDown){setStatus(phase('phase.restart'));w.webContents.reload();}});
 }
 function windowOptions(extra={}){return {show:false,icon:path.join(__dirname,'extension','images','icon128.png'),backgroundColor:'#1d2027',webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,spellcheck:false,backgroundThrottling:false},...extra};}
 function showPage(page){const [width,height]=page==='setup.html'?[680,730]:[460,830];const b=mainWindow.getBounds();mainWindow.setMinimumSize(page==='setup.html'?540:400,480);if(b.width!==width||b.height!==height)mainWindow.setBounds({x:b.x+Math.round((b.width-width)/2),y:b.y,width,height});mainWindow.loadFile(path.join(__dirname,'ui',page));}
 function createMain(){
   mainWindow=new BrowserWindow(windowOptions({width:460,height:830,minWidth:400,minHeight:480,title:'YomiDesktop',autoHideMenuBar:true}));safeWeb(mainWindow);
+  // macOS: coming back from System Settings, look again at the permissions (no polling).
+  if(isMac)mainWindow.on('focus',()=>{if(native?.stdin?.writable)native.stdin.write(JSON.stringify({checkPermissions:true})+'\n');});
   showPage(preferences.setupDone?'index.html':'setup.html');
   mainWindow.on('close',e=>{if(!shuttingDown&&!testMode){e.preventDefault();mainWindow.hide();}});
   mainWindow.webContents.on('did-finish-load',()=>mainWindow.webContents.send('desktop:status',status));
-  if((!process.argv.includes('--background')||!preferences.setupDone)&&!testMode)mainWindow.show();
+  // macOS ignores the login item's args: a start at login is recognised by wasOpenedAtLogin (logged for a manual check).
+  const openedAtLogin=isMac&&Boolean(app.getLoginItemSettings().wasOpenedAtLogin);if(isMac)log('opened-at-login',String(openedAtLogin));
+  if((!(process.argv.includes('--background')||openedAtLogin)||!preferences.setupDone)&&!testMode)mainWindow.show();
 }
 let trayIcons;
 function refreshTray(){
@@ -69,7 +77,7 @@ function grayIcon(image){
 }
 function toggleEnabled(value){preferences.enabled=Boolean(value);savePrefs();if(native?.stdin.writable)native.stdin.write(JSON.stringify({enabled:preferences.enabled})+'\n');setStatus({enabled:preferences.enabled});if(!value)hidePopup();}
 function createTray(){
-  const on=nativeImage.createFromPath(path.join(__dirname,'extension','images','icon32.png'));trayIcons={on,off:grayIcon(on)};
+  const icon=nativeImage.createFromPath(path.join(__dirname,'extension','images','icon32.png'));const on=isMac?icon.resize({width:18,height:18}):icon;trayIcons={on,off:grayIcon(on)};
   tray=new Tray(preferences.enabled?on:trayIcons.off);tray.on('double-click',()=>mainWindow.show());refreshTray();
 }
 function openEnginePage(url){const w=new BrowserWindow(windowOptions({width:1000,height:780,title:t('window.options'),autoHideMenuBar:true}));safeWeb(w);w.on('page-title-updated',e=>e.preventDefault());w.loadURL(url).then(()=>w.show());w.webContents.on('did-finish-load',sendOwnPids);}
@@ -105,6 +113,27 @@ async function importData(){
   fs.writeFileSync(completedFile,JSON.stringify({date:new Date().toISOString(),counts,dictionaries:(await bridge('dictionaries')).map(d=>d.title)},null,2));
   setStatus({imported:total,total});log('dictionary-import-complete',JSON.stringify(counts));
 }
+// A browser copy is kept only when the copied database works: terms present, and every dictionary's stored counts
+// equal what its database holds (the check of Yomitan's own settings page).
+async function finishBrowserImport(){
+  const counts=await bridge('counts'),dictionaries=await bridge('dictionaries');
+  const check=browserImports.countsMatch(dictionaries,await bridge('dictionaryCounts',dictionaries.map(d=>d.title)));
+  if(!(counts.terms>0)||!dictionaries.length||!check.ok)throw new Error(`check failed: terms ${counts.terms}, dictionaries ${dictionaries.length}`+(check.ok?'':`, ${check.title} ${check.field} ${check.live} of ${check.stored}`));
+  await bridge('normalizeImported');await bridge('notify');
+  const summary={browser:browserImport.browser,profile:browserImport.profile,dictionaries:dictionaries.length,hasSettings:browserImport.hasSettings!==false};
+  browserImports.commit(importRoot,summary);log('browser-import-done',JSON.stringify(summary));
+  preferences.cardsVersion=2;savePrefs();  // the browser's Anki settings are kept: no one-time mapping over them
+  setStatus({browserImport:{...summary,state:'done'},dictionaries:await bridge('dictionaries')});
+}
+let relaunching=false;
+function relaunch(extra=[]){
+  if(relaunching)return;relaunching=true;shuttingDown=true;
+  // The helper exits first (killed after 3 s), then the new instance starts.
+  helperProcess.stopChild(native,()=>{
+    app.relaunch({args:[...process.argv.slice(1).filter(a=>a!=='--background'&&a!=='--apply-browser-import'),...extra]});
+    app.exit(0);
+  });
+}
 async function startEngine(){
   const ext=await session.defaultSession.extensions.loadExtension(path.join(__dirname,'extension'),{allowFileAccess:true});extensionId=ext.id;
   engine=new BrowserWindow(windowOptions({width:500,height:400}));safeWeb(engine);
@@ -112,7 +141,8 @@ async function startEngine(){
   session.defaultSession.serviceWorkers.on('console-message',(_event,d)=>{if(d.level===3)log('engine-worker-error',d.message);});
   await engine.loadURL(`chrome-extension://${extensionId}/desktop/bridge.html`);await waitFor(engine,'Boolean(window.yomiBridge)');
   await importData();
-  if(preferences.cardsVersion!==2){
+  // During a browser copy's check the browser's Anki settings stay as they are (recorded only once the copy is kept).
+  if(preferences.cardsVersion!==2&&browserImport?.state!=='verifying'){
     // One-time switch to the Firefox Yomitan card settings (plus frequency/source in Notes).
     await bridge('setOptions',anki.applyMapping(await bridge('options'),preferences.ankiServer,preferences.ankiKey,preferences.ankiDeck,{model:preferences.ankiModel,autoMeaning:preferences.ankiAutoMeaning,notes:t('anki.notes')}));
     preferences.cardsVersion=2;savePrefs();
@@ -120,14 +150,18 @@ async function startEngine(){
   const options=await bridge('options');const current=options.profiles[options.profileCurrent].options;
   popupSize={width:Math.max(300,Math.round(current.general.popupWidth*current.general.popupScalingFactor)),height:Math.max(200,Math.round(current.general.popupHeight*current.general.popupScalingFactor))};scanLength=current.scanning.length;contextExtent=current.sentenceParsing.scanExtent;
   setStatus({dictionariesLoaded:true,dictionaries:await bridge('dictionaries'),...readyPhase()});
-  popup=new BrowserWindow(windowOptions({width:popupSize.width,height:popupSize.height,frame:false,alwaysOnTop:true,skipTaskbar:true,resizable:true,minWidth:280,minHeight:180,hasShadow:true,focusable:false}));safeWeb(popup);
+  popup=new BrowserWindow(windowOptions({width:popupSize.width,height:popupSize.height,frame:false,alwaysOnTop:true,skipTaskbar:true,resizable:true,minWidth:280,minHeight:180,hasShadow:true,focusable:false,...(isMac?{type:'panel'}:{})}));safeWeb(popup);
   popup.setAlwaysOnTop(true,'screen-saver');
+  if(isMac)popup.setVisibleOnAllWorkspaces(true,{visibleOnFullScreen:true,skipTransformProcessType:true});
   popup.webContents.on('console-message',(_event,d)=>{if(d.level==='error'||d.level===3)log('popup-error',d.message);});
   await popup.loadURL(`chrome-extension://${extensionId}/desktop/popup.html`);await waitFor(popup,'Boolean(window.yomiDesktop)');popupReady=true;ocrTitle();
   popup.on('resize',()=>{if(popupVisible()){const b=popup.getBounds();popupSize={width:b.width,height:b.height};}});
   popup.on('close',e=>{if(!shuttingDown){e.preventDefault();hidePopup();}});
   engineReady=true;sendOwnPids();
 }
+// Windows reports physical pixels; macOS reports points, which is what Electron uses there.
+const toDip=p=>isMac?{x:p.x,y:p.y}:screen.screenToDipPoint(p);
+const toDipRect=r=>isMac?r:screen.screenToDipRect(null,r);
 function sendOwnPids(){if(!native?.stdin?.writable)return;const pids=[process.pid,...BrowserWindow.getAllWindows().map(w=>w.webContents.getOSProcessId())];native.stdin.write(JSON.stringify({pids,enabled:preferences.enabled,extent:contextExtent,ocr:preferences.ocrEnabled,scanKey:scanKey().code})+'\n');}
 function requestOcr(event){if(!preferences.ocrEnabled||!native?.stdin?.writable||!popupSession.accepts(event))return;native.stdin.write(JSON.stringify({ocrPoint:{x:event.x,y:event.y,sequence:event.sequence,gesture:event.gesture,window:event.hwnd}})+'\n');}
 // A non-activating window (focusable:false, so full-screen games keep the focus) stops receiving
@@ -135,74 +169,118 @@ function requestOcr(event){if(!preferences.ocrEnabled||!native?.stdin?.writable|
 // moved off screen and back: popupOpen says whether the user can see it.
 let popupOpen=false;
 const popupVisible=()=>Boolean(popupOpen&&popup&&!popup.isDestroyed());
-function parkPopup(){const b=popup.getBounds();popup.setBounds({x:-32000,y:-32000,width:b.width,height:b.height});}
+// macOS keeps windows on screen, so there the popup is really hidden (a panel still takes clicks after showInactive).
+function parkPopup(){if(isMac){popup.hide();return;}const b=popup.getBounds();popup.setBounds({x:-32000,y:-32000,width:b.width,height:b.height});}
 function hidePopup(){popupSession.reset();requestId++;lastQueryKey='';if(popup&&!popup.isDestroyed()&&popupOpen){popupOpen=false;parkPopup();}vlcBridge?.release();}
+const debugLog=(...a)=>{if(process.env.YOMIDESKTOP_DEBUG)log(...a);};
+// True while a dictionary is deleted or written: the database is locked and lookups would wait for minutes.
+let dbBusy=false;let browserCopying=false;
+// A copy being staged or waiting for the restart (journal): an install now would be lost or copied over.
+const browserCopyPending=()=>browserCopying||fs.existsSync(path.join(importRoot,'pending.json'));
+const LOOKUP_TIMEOUT_MS=10000;
 async function lookup(raw){
-  if(!engineReady||!preferences.enabled||!popupReady)return;
-  if(!popupSession.accepts({gesture:raw.nativeGesture,sequence:raw.nativeSequence}))return;
-  const source=validateSource(raw,scanLength);if(!source)return;
+  // Every exit that shows nothing must end the session's pending state, or the next press only "closes".
+  if(!engineReady||!preferences.enabled||!popupReady){debugLog('lookup-skip',`engine ${engineReady} enabled ${preferences.enabled} popup ${popupReady}`);popupSession.empty();return;}
+  if(!popupSession.accepts({gesture:raw.nativeGesture,sequence:raw.nativeSequence})){debugLog('lookup-skip','stale gesture/sequence');return;}
+  const source=validateSource(raw,scanLength);if(!source){debugLog('lookup-skip','invalid source');popupSession.empty();return;}
+  if(dbBusy){debugLog('lookup-skip','dictionaries installing');popupSession.empty();if(status.phaseKey!=='phase.installing')setStatus(phase('phase.installing'));return;}
   lastSourcePid=source.pid||0;lastSourceWindow=source.hwnd||0;
   const key=source.source+'\0'+source.text+'\0'+source.offset;
-  const pointer=screen.screenToDipPoint({x:source.x,y:source.y});
-  const anchor=source.rect?screen.screenToDipRect(null,{x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...pointer,width:1,height:1};
-  if(key===lastQueryKey){if(popupVisible()){popupSession.begin(pointer,anchor,source.nativeGesture!==undefined);popupSession.shown(anchor);popup.moveTop();}return;}
+  const pointer=toDip({x:source.x,y:source.y});
+  const anchor=source.rect?toDipRect({x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...pointer,width:1,height:1};
+  if(key===lastQueryKey){if(popupVisible()){popupSession.begin(pointer,anchor,source.nativeGesture!==undefined);popupSession.shown(anchor);popup.moveTop();}else debugLog('lookup-skip','same text, lookup in flight');return;}
   popupSession.begin(pointer,anchor,source.nativeGesture!==undefined);
   const id=++requestId;lastQueryKey=key;const started=Date.now();
   try{
-    const result=await popup.webContents.executeJavaScript(`window.yomiDesktop.lookup(${JSON.stringify(source)})`);
-    if(id!==requestId||result.stale)return;
-    if(!result.count){hidePopup();return;}
-    const p=screen.screenToDipPoint({x:source.x,y:source.y});
-    const a=source.rect?screen.screenToDipRect(null,{x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...p,width:1,height:1};
+    // A lookup that never answers (database locked by an import from the options page, a stuck renderer) gives up
+    // instead of leaving the press pending; hidePopup() in the catch also drops its late answer (requestId++).
+    let timer;const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('lookup-timeout')),LOOKUP_TIMEOUT_MS);});
+    const result=await Promise.race([popup.webContents.executeJavaScript(`window.yomiDesktop.lookup(${JSON.stringify(source)})`),timeout]).finally(()=>clearTimeout(timer));
+    if(id!==requestId||result.stale){if(id===requestId){lastQueryKey='';popupSession.empty();}debugLog('lookup-stale',String(id===requestId));return;}
+    // The answer to an earlier press arriving after a newer press: drop it (it would flash at the old word).
+    if(source.nativeGesture!==undefined&&source.nativeGesture!==popupSession.gesture){lastQueryKey='';popupSession.empty();debugLog('lookup-stale','older press');return;}
+    if(!result.count){debugLog('lookup-empty',`${source.provider} ${result.count}`);hidePopup();return;}
+    const p=toDip({x:source.x,y:source.y});
+    const a=source.rect?toDipRect({x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...p,width:1,height:1};
     const area=screen.getDisplayNearestPoint(p).workArea;
-    popup.setBounds(placePopup(a,popupSize,area));if(!popup.isVisible())popup.showInactive();popupOpen=true;popup.moveTop();
+    const wasVisible=popup.isVisible();popup.setBounds(placePopup(a,popupSize,area));if(!wasVisible)popup.showInactive();popupOpen=true;popup.moveTop();
+    debugLog('popup-show',`wasVisible ${wasVisible} nowVisible ${popup.isVisible()} ${JSON.stringify(popup.getBounds())}`);
     popupSession.shown(anchor);
     lastUnsupported='';setStatus({...readyPhase(),lastLookupMs:Date.now()-started});
+    // Opt-in only (YOMIDESKTOP_DEBUG=1): which reader answered. Looked-up text is never logged otherwise.
+    // Timing: reader queue + reading (helper), then dictionary lookup and rendering (popup) until shown.
+    if(process.env.YOMIDESKTOP_DEBUG)log('lookup-debug',`${source.provider} ${source.source} ${Array.from(source.query).slice(0,6).join('')} ${result.count} reader-wait ${raw.readerMs?.wait??'?'}ms read ${raw.readerMs?.read??'?'}ms lookup+render ${Date.now()-started}ms`);
     vlcBridge?.hold(source);
   }catch(e){if(id!==requestId)return;hidePopup();log('lookup-error',errorMessage(e));setStatus(phase('phase.failed',{key:scanKey().label}));}
 }
 function startNative(){
   if(shuttingDown)return;
-  native=spawn(path.join(__dirname,'native','TextProbe.exe'),[],{windowsHide:true,stdio:['pipe','pipe','pipe']});sendOwnPids();
+  native=spawn(path.join(__dirname,'native',isMac?'TextProbe-mac':'TextProbe.exe'),[],{windowsHide:true,stdio:['pipe','pipe','pipe']});native.stdin.on('error',e=>log('native-stdin-error',errorMessage(e)));sendOwnPids();
   native.on('error',e=>{log('native-error',errorMessage(e));setStatus({native:false,...phase('phase.noReader')});});
-  native.stderr.on('data',()=>{});
+  native.stderr.on('data',d=>{if(process.env.YOMIDESKTOP_DEBUG)for(const line of String(d).trim().split('\n'))log('native-debug',line);});
   const lines=readline.createInterface({input:native.stdout});
   lines.on('line',line=>{let event;try{event=JSON.parse(line);}catch{return;}
     switch(event.kind){
       case 'ready':popupSession.newReader();log('native-ready');setStatus({native:true});sendOwnPids();break;
       case 'shortcut-hook':log('shortcut-hook',event.ok?'ready':'polling-fallback');break;
       case 'ocr-ready':status.ocrAvailable=Boolean(event.available);setStatus({ocr:ocrText()});log('ocr-ready',event.available?'ja':'unavailable');break;
-      case 'shift-down':popupSession.shiftDown(event.gesture);break;
-      case 'pointer-move':popupSession.pointer(screen.screenToDipPoint({x:event.x,y:event.y}));break;
+      case 'shift-down':popupSession.shiftDown(event.gesture);debugLog('key-down',`gesture ${event.gesture} closes ${popupSession.suppressed===event.gesture}`);break;
+      case 'shift-up':debugLog('key-up',`gesture ${event.gesture}`);break;
+      case 'pointer-move':popupSession.pointer(toDip({x:event.x,y:event.y}));break;
       case 'owner-attached':{const key=String(event.window),resolve=ownerRequests.get(key);if(resolve){ownerRequests.delete(key);resolve(event.ok);}break;}
       case 'cursor':{
         popupSession.noteScan(event.sequence);if(!popupSession.accepts(event))break;
-        lastCursor={x:event.x,y:event.y};const p=screen.screenToDipPoint(lastCursor);
+        lastCursor={x:event.x,y:event.y};const p=toDip(lastCursor);
         if(popupVisible()&&contained(p,popup.getBounds()))break;
         popupSession.begin(p);
         if(event.delegated)vlcBridge?.cursor(event).then(found=>{if(found===false&&popupSession.accepts(event)){if(preferences.ocrEnabled)requestOcr(event);else popupSession.empty();}}).catch(()=>{if(popupSession.accepts(event)){if(preferences.ocrEnabled)requestOcr(event);else popupSession.empty();}});
         break;
       }
       case 'result':{
+        debugLog('result',`${event.data?.kind||'null'} ${event.data?.provider||''} accepted ${popupSession.accepts(event)}`);
         if(!popupSession.accepts(event))break;
         if(event.data?.kind==='delegated')break;
         if(event.data?.kind==='unsupported'){
           popupSession.empty();
           const source=String(event.data.source||'App'),key=source+':'+event.data.reason;
           if(key!==lastUnsupported){lastUnsupported=key;log('text-unavailable',source+' '+event.data.reason);setStatus(preferences.ocrEnabled?phase('phase.noText'):phase('phase.noDirect',{source}));}
-        }else if(event.data)lookup({...event.data,nativeGesture:event.gesture,nativeSequence:event.sequence});else popupSession.empty();
+        }else if(event.data)lookup({...event.data,nativeGesture:event.gesture,nativeSequence:event.sequence,readerMs:{wait:event.waitMs,read:event.readMs}});else popupSession.empty();
         break;
       }
       case 'escape':if(popupSession.active||popupVisible())hidePopup();break;
-      case 'pointer-down':if(popupVisible()){if(!contained(screen.screenToDipPoint({x:event.x,y:event.y}),popup.getBounds()))hidePopup();}break;
+      case 'pointer-down':if(popupVisible()){if(!contained(toDip({x:event.x,y:event.y}),popup.getBounds()))hidePopup();}break;
       case 'foreground':if(event.pid!==process.pid&&(event.pid!==lastSourcePid||(lastSourceWindow&&event.hwnd!==lastSourceWindow)))hidePopup();break;
       case 'vlc-windows':vlcBridge?.windows(event.windows);break;
+      case 'permissions':setStatus({permissions:{accessibility:Boolean(event.accessibility),screen:Boolean(event.screen)}});log('permissions',JSON.stringify(event));break;
       case 'heartbeat':if(event.busy){if(!nativeBusySince)nativeBusySince=Date.now();}else nativeBusySince=0;break;
       case 'provider-error':log('provider-error',event.error);break;
       case 'raise-app':log('raise-anki',event.result);break;
     }
   });
   native.on('exit',()=>{hidePopup();setStatus({native:false});if(!shuttingDown){log('native-restart');setTimeout(startNative,1000);}});
+}
+// Setup wizard and repair: download and import suggested dictionaries, one at a time. Two imports of the same
+// dictionary running together both write it (it then shows twice), so a request made while one runs gets its result.
+let installing=null;
+function installDictionaries(ids){
+  if(!installing)installing=runInstall(ids).finally(()=>{installing=null;dbBusy=false;});
+  return installing;
+}
+async function runInstall(ids){
+  if(fs.existsSync(path.join(importRoot,'pending.json')))throw new Error(t('err.starting'));
+  const wanted=suggestedDictionaries.filter(d=>(ids||[]).includes(d.id));const results=[];
+  for(const [index,d] of wanted.entries()){
+    setStatus({setupProgress:{index,total:wanted.length,title:d.title}});
+    try{
+      // An interrupted earlier import leaves an empty dictionary behind: remove it, then import again.
+      const brokenTitles=new Set(emptyDictionaries(await bridge('dictionaries')).map(x=>String(x.title||'')).filter(title=>d.match.test(title)));
+      for(const title of brokenTitles){dbBusy=true;try{await bridge('deleteDictionary',title);}finally{dbBusy=false;}log('setup-dictionary-repair',title);}
+      if(!installedIds(await bridge('dictionaries')).includes(d.id)){try{await bridge('importUrl',d.url);}finally{dbBusy=false;}}results.push({id:d.id,ok:true});log('setup-dictionary',d.title);}
+    catch(e){results.push({id:d.id,ok:false,message:errorMessage(e)});log('setup-dictionary-error',d.title+' '+errorMessage(e));}
+  }
+  try{setStatus({setupProgress:null,dictionaries:await bridge('dictionaries'),dictionariesLoaded:true});}
+  finally{if(status.phaseKey==='phase.installing')setStatus(readyPhase());}
+  return results;
 }
 async function handleCommand(event,name,payload={}){
   if(!trustedWindow(event))throw new Error(t('err.unauthorized'));
@@ -214,11 +292,33 @@ async function handleCommand(event,name,payload={}){
       popupSize={width:Math.max(300,Math.round(p.general.popupWidth*p.general.popupScalingFactor)),height:Math.max(200,Math.round(p.general.popupHeight*p.general.popupScalingFactor))};
       sendOwnPids();setStatus({dictionaries:await bridge('dictionaries')});return true;
     }
-    case 'import-progress':{if(event.sender!==engine?.webContents||!status.setupProgress)return false;setStatus({setupProgress:{...status.setupProgress,part:Math.max(0,Math.min(1,Number(payload.part)||0))}});return true;}
+    case 'import-progress':{if(event.sender!==engine?.webContents||!status.setupProgress)return false;
+      // From 0.15 on the download is done and the import writes to the database (bridge.js importUrl).
+      if(Number(payload.part)>=0.15)dbBusy=true;
+      setStatus({setupProgress:{...status.setupProgress,part:Math.max(0,Math.min(1,Number(payload.part)||0))}});return true;}
     case 'status':return {...status,ocr:ocrText(),scanKeyLabel:scanKey().label,preferences:{...preferences,ankiKey:undefined},version:app.getVersion()};
     case 'toggle':toggleEnabled(payload.enabled);return status;
     case 'ocr-toggle':preferences.ocrEnabled=Boolean(payload.enabled);savePrefs();sendOwnPids();setStatus({ocr:ocrText()});return true;
     case 'settings':openEnginePage(`chrome-extension://${extensionId}/settings.html`);return true;
+    // Settings and dictionaries exported from Yomitan in a browser are imported with Yomitan's own Backup section.
+    // macOS: Yomitan in a browser profile, copied at the next start (docs/macos/plan-4-browser-import.md).
+    case 'browser-import-list':{
+      if(!isMac)return [];
+      return browserImports.findYomitanProfiles(app.getPath('appData')).map(c=>({id:c.id,browser:c.browser,profile:c.profile,bytes:c.bytes,hasSettings:c.hasSettings,running:browserImports.browserRunning(c.path)}));
+    }
+    case 'browser-import':{
+      if(!isMac)return {ok:false,code:'unsupported'};
+      if(installing||dbBusy||browserCopying)return {ok:false,code:'busy'};
+      const candidate=browserImports.findYomitanProfiles(app.getPath('appData')).find(c=>c.id===String(payload.id));
+      if(!candidate)return {ok:false,code:'missing'};
+      let freeBytes;try{const s=fs.statfsSync(data);freeBytes=s.bavail*s.bsize;}catch{}
+      browserCopying=true;setStatus({browserImport:{state:'copying',browser:candidate.browser,profile:candidate.profile}});
+      try{await browserImports.stage(candidate,importRoot,{freeBytes,from:payload.from==='wizard'?'wizard':'main'});}
+      catch(e){browserCopying=false;setStatus({browserImport:{state:'error',code:e.code||'failed'}});log('browser-import-error',e.code||errorMessage(e));return {ok:false,code:e.code||'failed'};}
+      log('browser-import-staged',`${candidate.browser} ${candidate.id}`);setStatus({browserImport:{state:'restarting'}});
+      setTimeout(()=>relaunch(['--apply-browser-import']),400);return {ok:true};
+    }
+    case 'open-backup':openEnginePage(`chrome-extension://${extensionId}/settings.html#backup`);return true;
     case 'lookup':return lookup({...payload,source:'YomiDesktop',title:t('manual')});
     case 'anki-test':{
       const server=localAnkiUrl(payload.server||preferences.ankiServer);const key=String(payload.key||preferences.ankiKey||'');
@@ -231,13 +331,15 @@ async function handleCommand(event,name,payload={}){
       preferences.ankiServer=server;preferences.ankiKey=key;preferences.ankiDeck=deck;preferences.ankiPrepared=true;preferences.ankiModel=result.model;preferences.ankiAutoMeaning=autoMeaning;preferences.cardsVersion=2;savePrefs();
       await bridge('setOptions',anki.applyMapping(await bridge('options'),server,key,deck,{model:result.model,autoMeaning,notes:t('anki.notes')}));setStatus({anki:t('anki.connectedReady'),ankiKey:'anki.connectedReady'});return result;
     }
+    // macOS: the reader asks for the permission (this also adds YomiDesktop to the list), then the Settings pane opens.
+    case 'request-permission':{const pane={accessibility:'Privacy_Accessibility',screen:'Privacy_ScreenCapture'}[payload.pane];if(!isMac||!pane)return false;if(native?.stdin?.writable)native.stdin.write(JSON.stringify({requestPermission:payload.pane})+'\n');await new Promise(r=>setTimeout(r,500));await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?'+pane);return true;}
     case 'open-video':return vlcBridge?.openVideo();
     // Setup wizard
     case 'setup-info':{
       const installed=engineReady?installedIds(await bridge('dictionaries')):[];
       // Offered only on the first run of a copy that is not in the install folder (the extracted ZIP).
-      const installFolder=await selfInstall.target();
-      const canInstall=!preferences.setupDone&&(app.isPackaged||Boolean(process.env.YOMIDESKTOP_INSTALL_TEST))&&!selfInstall.same(installFolder,root);
+      const installFolder=isMac?root:await selfInstall.target();
+      const canInstall=!isMac&&!preferences.setupDone&&(app.isPackaged||Boolean(process.env.YOMIDESKTOP_INSTALL_TEST))&&!selfInstall.same(installFolder,root);
       return {install:canInstall?{folder:installFolder}:null,justInstalled:process.argv.includes('--just-installed'),scanKey:preferences.scanKey,scanKeyLabel:scanKey().label,language:preferences.language,dictionaries:suggestedDictionaries.map(({url,match,...d})=>({...d,kind:t('kind.'+d.kind),about:t('about.'+d.id),installed:installed.includes(d.id)})),engineReady,ankiServer:preferences.ankiServer,ankiDeck:preferences.ankiDeck,ankiAutoMeaning:Boolean(preferences.ankiAutoMeaning),ankiPrepared:Boolean(preferences.ankiPrepared),startAtLogin:Boolean(preferences.startAtLogin)};
     }
     case 'set-key':{
@@ -255,13 +357,14 @@ async function handleCommand(event,name,payload={}){
     }
     case 'install-dictionaries':{
       if(!engineReady)throw new Error(t('err.starting'));
-      const wanted=suggestedDictionaries.filter(d=>(payload.ids||[]).includes(d.id));const results=[];
-      for(const [index,d] of wanted.entries()){
-        setStatus({setupProgress:{index,total:wanted.length,title:d.title}});
-        try{if(!installedIds(await bridge('dictionaries')).includes(d.id))await bridge('importUrl',d.url);results.push({id:d.id,ok:true});log('setup-dictionary',d.title);}
-        catch(e){results.push({id:d.id,ok:false,message:errorMessage(e)});log('setup-dictionary-error',d.title+' '+errorMessage(e));}
-      }
-      setStatus({setupProgress:null,dictionaries:await bridge('dictionaries'),dictionariesLoaded:true});return results;
+      if(browserCopyPending())throw new Error(t('err.browserCopy'));
+      return installDictionaries(payload.ids);
+    }
+    // A suggested dictionary whose import was interrupted (listed, but empty): remove it and import it again.
+    case 'repair-dictionaries':{
+      if(!engineReady)throw new Error(t('err.starting'));
+      if(browserCopyPending())throw new Error(t('err.browserCopy'));
+      return installDictionaries(repairableDictionaries(await bridge('dictionaries')).map(d=>d.id));
     }
     case 'install-app':{
       const result=await selfInstall.install({root,shell,desktopPath:app.getPath('desktop'),version:app.getVersion(),desktop:Boolean(payload.desktop),language:preferences.language,onProgress:pct=>setStatus({installProgress:pct})});
@@ -300,9 +403,27 @@ function leaveOldLauncher(){
   if(preferences.startAtLogin)app.setLoginItemSettings({openAtLogin:true,path:process.execPath,args:['--background']});
   fs.promises.unlink(path.join(root,'YomiDesktopRuntime.exe')).catch(()=>{});
 }
-if(!app.requestSingleInstanceLock()&&!testMode){app.quit();}
+// Only the process holding the single-instance lock may touch the profile folders. After a browser copy the app
+// relaunches itself: the new process waits up to 5 s for the old one to release the lock.
+let gotLock=app.requestSingleInstanceLock()||testMode;
+if(!gotLock&&process.argv.includes('--apply-browser-import')){const wait=new Int32Array(new SharedArrayBuffer(4));const end=Date.now()+5000;while(!gotLock&&Date.now()<end){Atomics.wait(wait,0,0,100);gotLock=app.requestSingleInstanceLock();}}
+// macOS: a copy of Yomitan from a browser (staged by 'browser-import') replaces the engine's data folders now,
+// before the extension or any storage is opened. No lock (another YomiDesktop runs) or self-test: nothing is touched.
+const importRoot=path.join(data,'browser-import');let browserImport=null;
+// A swap that fails part way is put back (recover); if even that fails, the app must not start on a half-swapped profile.
+if(isMac&&gotLock&&!testMode){try{browserImport=browserImports.recover(path.join(data,'profile'),importRoot);if(browserImport)log('browser-import',JSON.stringify(browserImport));}
+  catch(e){log('browser-import-error',errorMessage(e));dialog.showErrorBox('YomiDesktop',t('bimport.err.recover',{folder:importRoot}));app.exit(1);gotLock=false;}}
+if(!gotLock){app.quit();}
 else{
   app.on('second-instance',()=>mainWindow?.show());
+  // Debug only (YOMIDESKTOP_DEBUG=1): write "scan X Y" or "hide" to <data>/debug-command to drive the app without focus changes.
+  if(process.env.YOMIDESKTOP_DEBUG)fs.watch(data,(_t,name)=>{if(name!=='debug-command')return;let cmd='';try{cmd=fs.readFileSync(path.join(data,name),'utf8').trim();fs.unlinkSync(path.join(data,name));}catch{return;}
+    const [verb,x,y]=cmd.split(/\s+/);debugLog('debug-command',cmd);
+    if(verb==='dicts')Promise.all([bridge('dictionaries'),bridge('options')]).then(([info,o])=>{const p=o.profiles[o.profileCurrent].options;debugLog('debug-dicts',JSON.stringify({installed:info.map(d=>({title:d.title,counts:d.counts?.terms?.total})),profile:p.dictionaries.map(d=>({name:d.name,enabled:d.enabled}))}));}).catch(e=>debugLog('debug-dicts',errorMessage(e)));
+    if(verb==='probe')native?.stdin?.write(JSON.stringify({debugProbe:{pid:Number(x),text:y}})+'\n');
+    if(verb==='counts')bridge('counts').then(c=>debugLog('debug-counts',JSON.stringify(c))).catch(e=>debugLog('debug-counts',errorMessage(e)));
+    if(verb==='terms')bridge('terms',x||'').then(r=>debugLog('debug-terms',JSON.stringify((r?.dictionaryEntries||[]).slice(0,4).map(e=>[e.headwords?.[0]?.term,e.dictionaryEntries?.length??e.definitions?.length]))+' len '+r?.originalTextLength)).catch(e=>debugLog('debug-terms',errorMessage(e)));
+    if(verb==='hide')hidePopup();else if(verb==='scan')native?.stdin?.write(JSON.stringify({debugScan:{x:Number(x),y:Number(y)}})+'\n');});
   ipcMain.handle('desktop:command',handleCommand);
   ipcMain.on('desktop:close-popup',e=>{if(popup?.webContents===e.sender)hidePopup();});
   ipcMain.on('desktop:popup-log',(e,event,details)=>{if(popup?.webContents===e.sender)log(String(event),details);});
@@ -310,14 +431,19 @@ else{
   ipcMain.on('desktop:raise-anki',e=>{if(popup?.webContents===e.sender&&native?.stdin?.writable){native.stdin.write(JSON.stringify({raiseApp:'anki'})+'\n');setTimeout(hidePopup,400);}});
   ipcMain.on('desktop:subtitle-hit',(e,payload)=>{if(vlcBridge?.owns(e.sender))lookup(payload);});
   app.on('window-all-closed',()=>{});
+  app.on('activate',()=>mainWindow?.show());
   app.on('before-quit',()=>{shuttingDown=true;popupSession.reset();clearInterval(watchdog);globalShortcut.unregisterAll();vlcBridge?.close();if(native){native.stdin?.end();native.kill();}});
   app.whenReady().then(async()=>{
-    Menu.setApplicationMenu(null);createMain();if(!testMode){createTray();leaveOldLauncher();}
+    if(browserImport?.state==='restored')setStatus({browserImport:{state:'restored',browser:browserImport.browser,profile:browserImport.profile}});
+    Menu.setApplicationMenu(isMac?Menu.buildFromTemplate([{role:'appMenu'},{role:'editMenu'},{role:'windowMenu'}]):null);createMain();if(!testMode){createTray();leaveOldLauncher();}
     try{
-      await startEngine();
+      if(browserImport?.state==='verifying'){
+        try{await Promise.race([startEngine(),new Promise((_,reject)=>setTimeout(()=>reject(new Error('engine did not start in 60 s')),60000))]);await finishBrowserImport();}
+        catch(e){log('browser-import-error',errorMessage(e));browserImports.markRestore(importRoot,errorMessage(e));relaunch(['--apply-browser-import']);return;}
+      }else await startEngine();
       if(testMode){await require(process.env.YOMIDESKTOP_INSTALL_SMOKE?'./tests/install-smoke.cjs':process.env.YOMIDESKTOP_SETUP_TEST?'./tests/setup-smoke.cjs':process.env.YOMIDESKTOP_POPUP_BUTTONS?'./tests/popup-buttons.cjs':'./tests/integration.cjs').run({app,engine,popup,popupSession,popupVisible,bridge,lookup,data,root,status,mainWindow});const stale=path.join(data,'self-test-error.txt');if(fs.existsSync(stale))fs.unlinkSync(stale);app.quit();return;}
-      const {VlcBridge}=require('./vlc.cjs');vlcBridge=new VlcBridge({root,data,source:__dirname,createWindow:(opts)=>{const w=new BrowserWindow(windowOptions(opts));safeWeb(w);return w;},attachOwner:(w,target)=>new Promise(resolve=>{if(!native?.stdin?.writable){resolve(false);return;}const hwnd=Number(w.getNativeWindowHandle().readBigUInt64LE(0)),key=String(hwnd);ownerRequests.set(key,resolve);sendOwnPids();native.stdin.write(JSON.stringify({ownerWindow:hwnd,owner:target.hwnd})+'\n');setTimeout(()=>{if(ownerRequests.delete(key))resolve(false);},1500);}),setStatus,lookup,hidePopup,screen,dialog,log});await vlcBridge.start();
-      startNative();log('application-ready');watchdog=setInterval(()=>{if(nativeBusySince&&Date.now()-nativeBusySince>7000){log('provider-timeout');nativeBusySince=0;native?.kill();}},1000);
+      if(!isMac){const {VlcBridge}=require('./vlc.cjs');vlcBridge=new VlcBridge({root,data,source:__dirname,createWindow:(opts)=>{const w=new BrowserWindow(windowOptions(opts));safeWeb(w);return w;},attachOwner:(w,target)=>new Promise(resolve=>{if(!native?.stdin?.writable){resolve(false);return;}const hwnd=Number(w.getNativeWindowHandle().readBigUInt64LE(0)),key=String(hwnd);ownerRequests.set(key,resolve);sendOwnPids();native.stdin.write(JSON.stringify({ownerWindow:hwnd,owner:target.hwnd})+'\n');setTimeout(()=>{if(ownerRequests.delete(key))resolve(false);},1500);}),setStatus,lookup,hidePopup,screen,dialog,log});await vlcBridge.start();}
+      startNative();log('application-ready');watchdog=setInterval(()=>{if(nativeBusySince&&Date.now()-nativeBusySince>7000){log('provider-timeout');nativeBusySince=0;if(isMac)helperProcess.killChild(native);else native?.kill();}},1000);
     }catch(e){log('startup-error',e.stack||errorMessage(e));setStatus({phase:errorMessage(e),phaseKey:null,ready:false,error:true});if(testMode){fs.writeFileSync(path.join(data,'self-test-error.txt'),e.stack||String(e));app.exit(1);}else mainWindow.show();}
   });
 }
