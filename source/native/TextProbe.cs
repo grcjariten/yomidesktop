@@ -90,11 +90,15 @@ public static class TextProbe {
     static bool LegacyWpf(uint pid){bool value;if(legacyWpf.TryGetValue(pid,out value))return value;value=false;try{foreach(ProcessModule m in Process.GetProcessById((int)pid).Modules)if(m.ModuleName.Equals("wpfgfx_v0400.dll",StringComparison.OrdinalIgnoreCase)){value=true;break;}}catch{}legacyWpf[pid]=value;return value;}
     static Dictionary<string,object> job;
     static AutoResetEvent ready=new AutoResetEvent(false);
+    // The main loop rests while nothing happens; the hooks wake it the instant the scan key, Esc or the mouse is used.
+    static AutoResetEvent wake=new AutoResetEvent(false);
+    static volatile bool resting=false;
     static void CaptureShortcut(int key,long kind){
         if(kind==0x100||kind==0x104){
             if(ModifierKey(key)==scanKey)Interlocked.Exchange(ref shiftPulse,1);
             else if(key==0x1B)Interlocked.Exchange(ref escapePulse,1);
         }
+        if(ModifierKey(key)==scanKey||key==0x1B)wake.Set();
     }
     static IntPtr OnKeyboard(int code,IntPtr message,IntPtr data){
         if(code>=0)CaptureShortcut(Marshal.ReadInt32(data),message.ToInt64());
@@ -103,6 +107,7 @@ public static class TextProbe {
     // Mouse scan button: tracked here and swallowed, so the click does not also go back a page in browsers.
     static IntPtr OnMouse(int code,IntPtr message,IntPtr data){
         int key=scanKey;
+        if(code>=0&&resting)wake.Set();
         if(code>=0&&enabled&&IsMouse(key)){
             int m=message.ToInt32(),button=0;bool down=false;
             if(m==0x207||m==0x208){button=0x04;down=m==0x207;}
@@ -310,7 +315,9 @@ public static class TextProbe {
             if(unchecked(now-lastHeart)>1000){Send(new{kind="heartbeat",busy=busy});lastHeart=now;}
             // Fast checks only while something is happening; when everything is still, check less often.
             if(p.X!=idleX||p.Y!=idleY||shift||shiftTap||mouse||esc||escapeTap){idleX=p.X;idleY=p.Y;lastActive=now;}
-            Thread.Sleep(unchecked(now-lastActive)>2000?60:25);
+            // Without the hooks nothing could wake it, so it keeps the fast pace.
+            if(unchecked(now-lastActive)>2000&&keyboardHookReady&&mouseHookReady){resting=true;wake.WaitOne(100);resting=false;}
+            else Thread.Sleep(25);
         }
         if(hookThreadId!=0)PostThreadMessage(hookThreadId,0x12,IntPtr.Zero,IntPtr.Zero);
     }
