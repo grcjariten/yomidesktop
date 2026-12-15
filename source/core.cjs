@@ -21,4 +21,88 @@ function localAnkiUrl(value){
   const u=new URL(value);if(u.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(u.hostname)||u.username||u.password)throw new Error('AnkiConnect deve essere un indirizzo HTTP locale.');return u.href;
 }
 function safeInside(root,file){const p=path.resolve(root,file);if(p!==root&&!p.startsWith(path.resolve(root)+path.sep))throw new Error('Percorso non valido');return p;}
-module.exports={clamp,placePopup,validateSource,contained,localAnkiUrl,safeInside};
+// Spec 6 J2: which hint a press earns. Returns {key, textKey} (textKey is an i18n key) or null; never mutates seen.
+function hintFor(event,{ocrEnabled}={},seen=new Set()){
+  let hint=null;
+  if(event?.kind==='busy')hint={key:'installing',textKey:'hint.installing'};
+  else if(event?.kind==='unsupported'&&event.reason==='no-screen-permission')hint={key:'screen',textKey:'hint.screen'};
+  else if(event?.kind==='unsupported'&&!ocrEnabled)hint={key:`noDirect:${event.source}:${event.pid}`,textKey:'hint.noDirect'};
+  return hint&&!seen.has(hint.key)?hint:null;
+}
+const HINT_MAX=420;
+// F3: the hint box from the popup's measurement of its text ({width,height} in px, padding included).
+// Width is capped at 420 and both sides at the work area; a missing or broken measurement uses 420x64.
+// Placement: 12 px right of the pointer, above it with a 12 px gap, below it (pointer.y+24) at the top.
+function hintPlace(size,pointer,area){
+  const valid=Number.isFinite(size?.width)&&size.width>0&&Number.isFinite(size?.height)&&size.height>0;
+  const width=Math.min(valid?Math.ceil(size.width):HINT_MAX,HINT_MAX,area.width),height=Math.min(valid?Math.ceil(size.height):64,area.height);
+  let y=pointer.y-height-12;
+  if(y<area.y)y=pointer.y+24;
+  return {x:Math.round(clamp(pointer.x+12,area.x,area.x+area.width-width)),y:Math.round(clamp(y,area.y,area.y+area.height-height)),width,height};
+}
+// F1 (E1): ask the helper about Screen Recording only while OCR waits for it and nothing else is in flight.
+function screenProbeWanted({isMac,ocrEnabled,hasNative,nativeReady,screen,checking,shuttingDown}){
+  return Boolean(isMac&&ocrEnabled&&hasNative&&nativeReady&&screen===false&&!checking&&!shuttingDown);
+}
+// F1 (E1): one helper restart per grant. A denied probe re-arms; a granted one restarts only when it is safe now,
+// otherwise it stays armed for the next probe. A failed or unreadable probe changes nothing.
+function screenGrantStep({armed,sameChild,nativeReady,screen,ocrEnabled,shuttingDown,busy},{error,out}){
+  let probe=null;
+  if(!error)try{probe=JSON.parse(out);}catch{probe=null;}
+  if(!probe||typeof probe!=='object')return {restart:false,armed};
+  if(probe.screen===false)return {restart:false,armed:true};
+  if(probe.screen!==true||!armed)return {restart:false,armed};
+  const clear=sameChild&&nativeReady&&screen===false&&ocrEnabled&&!shuttingDown&&!busy;
+  return clear?{restart:true,armed:false}:{restart:false,armed:true};
+}
+// F4/F7 (E2): the helper's lifecycle. On macOS three helpers in a row that exit before 'ready' stop the restarts;
+// a spawn error (no pid) never restarts. Windows keeps restarting on every exit.
+const NATIVE_MAX_FAILED_SPAWNS=3;
+const NATIVE_STABLE_MS=30000; // a helper that dies sooner than this after 'ready' counts as a failed start
+function nativeLifecycle({failedSpawns,nativeFailed,isMac,shuttingDown},event){
+  const same={failedSpawns,nativeFailed,restart:false,phaseKey:null};
+  if(event?.kind==='ready')return {...same,nativeFailed:false};
+  if(event?.kind==='error'){
+    if(event.pidDefined)return same;
+    return {failedSpawns,nativeFailed:isMac?true:nativeFailed,restart:false,phaseKey:isMac?'phase.noReaderMac':'phase.noReader'};
+  }
+  if(event?.kind!=='exit'||shuttingDown)return same;
+  if(event.intended)return {...same,failedSpawns:event.sawReady&&event.ranMs>=NATIVE_STABLE_MS?0:failedSpawns,restart:true};
+  if(event.sawReady&&event.ranMs>=NATIVE_STABLE_MS)return {...same,failedSpawns:0,restart:true};
+  const count=failedSpawns+1;
+  if(isMac&&count>=NATIVE_MAX_FAILED_SPAWNS)return {failedSpawns:count,nativeFailed:true,restart:false,phaseKey:'phase.noReaderMac'};
+  return {failedSpawns:count,nativeFailed,restart:true,phaseKey:null};
+}
+// F4/F12 (E3): the trayModel input from the app state. Fake permissions (debug) replace the reported ones here only.
+function trayInput({preferences,status,engineReady,dbBusy,startupFailed,nativeFailed,fakePerms,keyLabel}){
+  const permissions=fakePerms??status.permissions;
+  return {
+    enabled:preferences.enabled,ocrEnabled:preferences.ocrEnabled,startAtLogin:preferences.startAtLogin,keyLabel,
+    accessibility:permissions?.accessibility,screenRecording:permissions?.screen,
+    installing:Boolean(dbBusy||status.setupProgress),starting:!engineReady||!status.native,failed:Boolean(startupFailed||nativeFailed),
+  };
+}
+// Spec 6 R3.0-R3.2, F4, F6: the menu bar menu as data (failed > ax > screen > paused > starting > installing > ready). Permissions count as granted until reported.
+function trayModel(input,t){
+  const {enabled,ocrEnabled,installing,starting,failed,startAtLogin,keyLabel}=input;
+  const accessibility=input.accessibility!==false,screenRecording=input.screenRecording!==false;
+  const [stateKey,extra]=failed?['tray.state.error']:!accessibility?['tray.state.ax',{id:'allow-accessibility',label:t('tray.allowAx')}]
+    :ocrEnabled&&!screenRecording?['tray.state.screen',{id:'allow-screen',label:t('tray.allowScreen')}]
+    :!enabled?['tray.state.paused']:starting?['tray.state.starting']:installing?['tray.state.installing']:['tray.state.ready'];
+  const state=t(stateKey,{key:keyLabel});
+  const separator=()=>({type:'separator'});
+  const items=[
+    {id:'state',label:state,enabled:false},...(extra?[extra]:[]),separator(),
+    {id:'pause',label:t(enabled?'tray.pause':'tray.resume')},
+    {id:'ocr',label:t('tray.ocr'),type:'checkbox',checked:Boolean(ocrEnabled)},
+    {id:'login',label:t('tray.login'),type:'checkbox',checked:Boolean(startAtLogin)},separator(),
+    {id:'settings',label:t('tray.settings')},separator(),
+    {id:'quit',label:t('tray.quitApp'),accelerator:'CommandOrControl+Q'},
+  ];
+  return {tooltip:state,items};
+}
+// Virtual-key codes TextProbe.swift (vkToMac, scanKey) cannot turn into a macOS key: such a scan key would never fire.
+// Keep in step with that table.
+const MAC_UNMAPPED_KEYS=[[0x07,0x07],[0x0A,0x0B],[0x0E,0x0F],[0x13,0x13],[0x15,0x1F],[0x29,0x2C],[0x2F,0x2F],[0x3A,0x40],[0x5E,0x5F],[0x6C,0x6C],[0x84,0x9F],[0xA6,0xB9],[0xC1,0xDA],[0xDF,0xFE]];
+const macKeySupported=(code)=>Number.isInteger(code)&&code>=4&&code<=254&&!MAC_UNMAPPED_KEYS.some(([from,to])=>code>=from&&code<=to);
+module.exports={clamp,placePopup,validateSource,contained,localAnkiUrl,safeInside,hintFor,hintPlace,screenProbeWanted,screenGrantStep,nativeLifecycle,NATIVE_STABLE_MS,macKeySupported,trayInput,trayModel};

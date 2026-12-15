@@ -10,6 +10,8 @@ await Application.main(true,async(application)=>{
     options:()=>application.api.optionsGetFull(),
     setOptions:async(o)=>{const clean=await optionsUtil.update(o);await application.api.setAllSettings(clean,'desktop');return clean;},
     dictionaries:()=>application.api.getDictionaryInfo(),
+    // Live counts per dictionary (in the order of names), compared with the stored ones after a browser copy.
+    dictionaryCounts:async(names)=>(await database.getDictionaryCounts(names,false)).counts,
     counts:async()=>{const names=Array.from(db.objectStoreNames);const counts={};for(const name of names){counts[name]=await new Promise((resolve,reject)=>{const q=db.transaction(name).objectStore(name).count();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);});}return counts;},
     importChunk:(name,rows,base=0)=>new Promise((resolve,reject)=>{
       const tx=db.transaction(name,'readwrite');const store=tx.objectStore(name);
@@ -21,7 +23,7 @@ await Application.main(true,async(application)=>{
     // Setup wizard: download a Yomitan dictionary and enable it, like Yomitan's own import.
     // Progress goes to the wizard as one number from 0 to 1: download 0-0.15, check 0.15-0.3, writing 0.3-1.
     importUrl:async(url)=>{
-      let sent=-1,last=0;const report=(part)=>{part=Math.max(0,Math.min(1,part));const now=Date.now();if(part-sent<0.01&&now-last<1000)return;sent=part;last=now;window.desktopHost.command('import-progress',{part}).catch(()=>{});};
+      let sent=-1,last=0;const report=(part)=>{part=Math.max(0,Math.min(1,part));const now=Date.now();if(part<=sent)return;/* the importer has several stages: never go backwards */if(part-sent<0.01&&now-last<1000)return;sent=part;last=now;window.desktopHost.command('import-progress',{part}).catch(()=>{});};
       const response=await fetch(url,{cache:'no-store'});if(!response.ok)throw new Error('Download failed ('+response.status+')');
       const size=Number(response.headers.get('content-length'))||0;const chunks=[];let received=0;
       for(const reader=response.body.getReader();;){const {done,value}=await reader.read();if(done)break;chunks.push(value);received+=value.length;if(size)report(0.15*received/size);}
@@ -30,7 +32,7 @@ await Application.main(true,async(application)=>{
       const full=await application.api.optionsGetFull();
       const details={prefixWildcardsSupported:full.global.database.prefixWildcardsSupported,yomitanVersion:chrome.runtime.getManifest().version};
       const {result,errors}=await new DictionaryWorker().importDictionary(archive,details,onProgress);
-      if(!result)throw new Error((errors||[]).map(e=>e?.message||String(e)).join('; ')||'Import failed');
+      if(!result||result.importSuccess===false)throw new Error((errors||[]).map(e=>e?.message||String(e)).join('; ')||'Import failed');
       const latest=await application.api.optionsGetFull();
       for(const profile of latest.profiles){
         const o=profile.options;
@@ -40,6 +42,26 @@ await Application.main(true,async(application)=>{
       await application.api.setAllSettings(await optionsUtil.update(latest),'desktop');
       await application.api.triggerDatabaseUpdated('dictionary','import');
       return {title:result.title};
+    },
+    // Removes a dictionary and its entries in every profile (used to redo an interrupted import).
+    deleteDictionary:async(title)=>{
+      await new DictionaryWorker().deleteDictionary(title,()=>{});
+      const latest=await application.api.optionsGetFull();
+      for(const profile of latest.profiles){const o=profile.options;o.dictionaries=o.dictionaries.filter(d=>d.name!==title);if(o.general.mainDictionary===title)o.general.mainDictionary='';}
+      await application.api.setAllSettings(await optionsUtil.update(latest),'desktop');
+      await application.api.triggerDatabaseUpdated('dictionary','delete');
+      return true;
+    },
+    // After a copy from a browser profile: YomiDesktop's own option changes, and entries for dictionaries that the
+    // copied settings do not list (a browser profile without settings). Safe to run again.
+    normalizeImported:async()=>{
+      const latest=await application.api.optionsGetFull();const info=await application.api.getDictionaryInfo();
+      for(const profile of latest.profiles){
+        const o=profile.options;o.general.showGuide=false;o.general.enableYomitanApi=false;o.clipboard.enableBackgroundMonitor=false;o.clipboard.enableSearchPageMonitor=false;
+        for(const d of info)if(!o.dictionaries.some(x=>x.name===d.title))o.dictionaries.push({name:d.title,alias:d.title,enabled:true,allowSecondarySearches:false,definitionsCollapsible:'not-collapsible',partsOfSpeechFilter:true,useDeinflections:true,styles:d.styles??''});
+      }
+      await application.api.setAllSettings(await optionsUtil.update(latest),'desktop');
+      return true;
     },
     terms:(text)=>application.api.termsFind(text,{}, {current:true}),
     kanji:(text)=>application.api.kanjiFind(text,{current:true}),

@@ -17,6 +17,20 @@ await Application.main(true,async(application)=>{
   display.setHistorySettings({clearable:true,useBrowserHistory:false});
   const ocrBadge=document.createElement('span');ocrBadge.id='desktop-ocr';ocrBadge.textContent='OCR';ocrBadge.hidden=true;
   ocrBadge.title='Text recognized locally from the screen';document.body.append(ocrBadge);
+  // A short hint at the pointer (main sizes the window): it stands in for the results until the next lookup.
+  // hint(text) returns the box size main needs ({width,height} in px, 12 px padding included); hint(null) resets and returns null.
+  const hintEl=document.createElement('div');hintEl.id='desktop-hint';hintEl.hidden=true;document.body.append(hintEl);
+  const hintText=document.createElement('span');hintEl.append(hintText);
+  const contentOuter=document.querySelector('.content-outer');
+  const hint=(text)=>{
+    const show=typeof text==='string'&&text.length>0;
+    hintText.textContent=show?text:'';hintEl.hidden=!show;
+    if(contentOuter)contentOuter.hidden=show;
+    if(!show)return null;
+    ocrBadge.hidden=true;
+    const range=document.createRange();range.selectNodeContents(hintText.firstChild);
+    return {width:Math.ceil(range.getBoundingClientRect().width)+24,height:Math.ceil(hintText.getBoundingClientRect().height)+24};
+  };
   let activeRender=null;
   const settleRender=(result,error)=>{
     if(!activeRender)return;
@@ -29,7 +43,9 @@ await Application.main(true,async(application)=>{
   let generation=0;
   window.yomiDesktop={
     display,application,audio,anki,
+    hint,
     lookup:async(payload)=>{
+      hint(null);
       const id=++generation;settleRender({stale:true});
       const options=await application.api.optionsGet({current:true});
       const context={current:true,url:payload.url||'desktop://'+(payload.source||'app'),depth:0};
@@ -56,6 +72,9 @@ await Application.main(true,async(application)=>{
     summary:()=>({count:display.dictionaryEntries.length,query:display.query,text:document.querySelector('#dictionary-entries').innerText.slice(0,1000)}),
   };
   window.desktopHost.onLookup(async(payload)=>{await window.yomiDesktop.lookup(payload);});
+  // Option/Alt can be the lookup key and is often still held when scrolling: keep Yomitan's Alt+wheel
+  // (jump to the next entry per wheel step) from turning a trackpad swipe into a jump to the last entry.
+  window.addEventListener('wheel',(e)=>{if(e.altKey&&!e.shiftKey&&!e.ctrlKey&&!e.metaKey)e.stopImmediatePropagation();},{capture:true,passive:true});
   document.addEventListener('keydown',(e)=>{if(e.key==='Escape'){e.preventDefault();window.desktopHost.closePopup();}});
   // Diagnostics in data/diagnostics.log: errors, audio that fails to play and popup notices.
   addEventListener('error',e=>window.desktopHost.log('popup-js-error',e.message));

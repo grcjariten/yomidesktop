@@ -28,3 +28,9 @@ node_modules/
 __pycache__/
 *.pyc
 *.tmp
+
+# macOS build output
+/dist/
+/source/native/TextProbe-mac
+/test-pages/
+/dist-test/
