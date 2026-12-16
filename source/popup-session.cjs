@@ -17,6 +17,8 @@ class PopupSession {
     this.suppressed=this.active||this.visible()?gesture:null;
     if(this.suppressed!==null)this.close();
   }
+  // Game pointer: every press is a new look (the open popup was already closed by the caller).
+  gameDown(gesture){this.gesture=gesture;this.suppressed=null;}
   noteScan(sequence){if(Number.isInteger(sequence))this.latestSequence=Math.max(this.latestSequence,sequence);}
   accepts({gesture,sequence}={}){
     if(gesture!==undefined&&(gesture!==this.gesture||gesture===this.suppressed))return false;

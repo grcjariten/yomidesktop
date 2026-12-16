@@ -32,6 +32,16 @@ Per la migrazione Firefox, durante questa installazione sono stati decodificati 
 Le impostazioni delle carte Anki sono copiate da Yomitan su Firefox in `firefox-anki.json` e applicate una volta al profilo desktop (preferenza `cardsVersion`); unica differenza: il campo Notes contiene frequenza e fonte. Il programma non crea né modifica tipi di nota e non modifica le note già salvate in Anki.
 
 
+## Puntatore per i giochi (2.6)
+
+TextProbe considera «preso dal gioco» il mouse quando il cursore è bloccato in un’area (GetClipCursor) oppure nascosto sopra una finestra senza barra del titolo che copre tutto il monitor. Solo allora, alla pressione del tasto (modalità 1 tieni premuto, 2 premi/ripremi, 0 spento: `gameMode`), l’hook WH_MOUSE_LL trattiene movimenti, clic e rotella e muove un punto virtuale limitato al monitor del gioco; il blocco del cursore viene tolto e poi ripristinato, il cursore reale viene allontanato dai bordi e rimesso al suo posto. Il punto virtuale sostituisce il cursore in scansione, controllo dei risultati e `pointer-move` (`game:true`); clic sinistro e rotella arrivano come `game-click`/`game-wheel` e `main.cjs` li gira al popup con `sendInputEvent`. Esc viene trattenuto finché il puntatore è prestato. Il puntatore arancione è una finestra Electron trasparente che ignora il mouse ed è esclusa dalle catture (`setContentProtection`), così l’OCR non la legge; la punta è spostata di un pixel.
+
+Un hook non può trattenere il Raw Input, che i giochi 3D leggono direttamente. Per questo il modo Forte (`gameStrong`, predefinito) dà il primo piano alla finestra del puntatore (`shield`, AttachThreadInput + SetForegroundWindow) e lo restituisce al gioco all’uscita; con un gioco a schermo intero esclusivo (SHQueryUserNotificationState = 3) il primo piano non viene mai tolto. Il modo Leggero lascia sempre il primo piano al gioco.
+
+## Riquadro a mano (Ctrl+Shift)
+
+Con Ctrl e Shift premuti insieme (indipendenti dal tasto di ricerca, solo con l’OCR attivo) TextProbe sospende la scansione e manda `region-start`/`region-move`; il riquadro va dal punto in cui erano premuti entrambi a quello attuale (punto virtuale se il puntatore dei giochi è prestato). Al rilascio, se è largo e alto almeno 6 px, invia `region-read` con un nuovo gesto e accoda il lavoro: ScreenOcr cattura lo schermo (al massimo 1600×1600) e il worker (`op: region`) legge il riquadro intero come una riga o colonna e, a parte, ogni riga trovata dai due rilevatori, in ordine di lettura (colonne verticali da destra a sinistra). Con due o più righe vincono le righe, con una sola la lettura su cui concordano più lettori. La ricerca parte dalla prima lettera. Esc annulla. Il riquadro arancione è una finestra Electron trasparente, esclusa dalle catture, con il bordo appena fuori dall’area letta; il popup resta aperto come dopo il puntatore dei giochi (Esc, tasto o clic fuori).
+
 ## OCR locale (1.4)
 
 `NeuralOcrWorker.py` riceve l’immagine e la posizione del puntatore e legge solo il testo sotto il puntatore:

@@ -285,6 +285,33 @@ class Engine:
             if line: lines.append(line)
         return {'lines': lines, 'angle': 0, 'scale': 1, 'width': image.shape[1], 'height': image.shape[0]}
 
+    def region(self, image):
+        """The user framed the text by hand: read everything inside, in reading order.
+        The frame often holds what the detectors miss (decorated or tilted titles), so the whole crop is also read as one
+        line or column; with two or more detected lines the lines win, with one the reading more readers agree on."""
+        h, w = image.shape[:2]
+        whole = self.vote(self.candidates(image, np.array([[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]], np.float32)))
+        boxes = sorted((b for found in self.detect(image) for b in found), key=lambda b: -cv2.contourArea(b))
+        kept = []
+        for box in boxes:
+            left, top = box.min(0); right, bottom = box.max(0); area = max(1.0, (right - left) * (bottom - top))
+            inside = lambda k: max(0.0, min(right, k[2]) - max(left, k[0])) * max(0.0, min(bottom, k[3]) - max(top, k[1])) / area
+            if right - left >= 4 and bottom - top >= 4 and not any(inside(k) > 0.6 for k in kept): kept.append((left, top, right, bottom, box))
+        lines = []
+        for left, top, right, bottom, box in kept:
+            line = self.vote(self.candidates(image, box))
+            if line and normalized(line['text']): lines.append((left, top, right, bottom, line))
+        vertical = sum(1 for l, t, r, b, _ in lines if b - t > 1.3 * (r - l)) * 2 > len(lines)
+        if vertical: lines.sort(key=lambda k: (-(k[0] + k[2]) / 2, k[1]))  # columns right to left
+        elif lines:
+            size = float(np.median([b - t for _, t, _, b, _ in lines])) or 1.0  # rows top to bottom, then left to right
+            lines.sort(key=lambda k: (round((k[1] + k[3]) / 2 / size), k[0]))
+        if len(lines) == 1 and whole and (whole['votes'], len(normalized(whole['text']))) > (lines[0][4]['votes'], len(normalized(lines[0][4]['text']))): lines = []
+        texts = [k[4]['text'] for k in lines] or ([whole['text']] if whole else [])
+        text = ''
+        for part in texts: text += (' ' if text and text[-1].isascii() and text[-1].isalnum() and part[:1].isascii() and part[:1].isalnum() else '') + part
+        return {'text': text, 'lines': len(texts)}
+
 def decode(encoded):
     pixels = base64.b64decode(encoded, validate=True)
     if len(pixels) > 8 * 1024 * 1024: raise ValueError('Image too large')
@@ -304,6 +331,7 @@ def main():
             if query.get('op') == 'status':
                 result = {'available': engine is not None, 'language': 'ja', 'engine': engine.name() if engine else None, 'local': True}
             elif engine is None: result = None
+            elif query.get('op') == 'region': result = engine.region(decode(query['image']))
             else:
                 x, y = query.get('x'), query.get('y')
                 result = engine.recognize(decode(query['image']), None if x is None else float(x), None if y is None else float(y))

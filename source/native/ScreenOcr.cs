@@ -11,6 +11,7 @@ public static class ScreenOcr {
     [DllImport("user32.dll")]static extern bool PrintWindow(IntPtr window,IntPtr context,uint flags);
     [DllImport("user32.dll")]static extern IntPtr MonitorFromPoint(POINT point,uint flags);
     [DllImport("user32.dll")]static extern bool GetMonitorInfo(IntPtr monitor,ref MONITORINFO info);
+    [DllImport("user32.dll")]static extern int GetSystemMetrics(int index);
     static JavaScriptSerializer json=new JavaScriptSerializer();
     static Rectangle cachedRect;static ulong cachedHash;static long cachedWindow,cachedGesture;static int cachedAt;
     static NeuralOcrReader.Model cachedModel;
@@ -63,6 +64,22 @@ public static class ScreenOcr {
             var screenHit=Lookup(image,crop,Fingerprint(Pixels(image)),x,y,recent,window,gesture);if(screenHit!=null)screenHit.capture="screen";return screenHit;
         }
     }
+    // A frame drawn by the user: read all the text inside, in reading order. The lookup starts at its first letter.
+    static OcrLayout.Hit Region(Bitmap image,Rectangle frame){
+        NeuralOcrReader.RegionText read;using(var stream=new MemoryStream()){image.Save(stream,ImageFormat.Png);read=NeuralOcrReader.Region(stream.ToArray());}
+        if(read==null||String.IsNullOrEmpty(read.text))return null;
+        int start=0;while(start<read.text.Length&&!Char.IsLetterOrDigit(read.text,start))start++;
+        if(start>=read.text.Length)return null;
+        return new OcrLayout.Hit{text=read.text,offset=start,query=read.text.Substring(start),rect=new OcrLayout.Box{x=frame.Left,y=frame.Top,width=frame.Width,height=frame.Height},approximate=false,confidence=1,capture="region"};
+    }
+    public static OcrLayout.Hit ReadRegion(int left,int top,int width,int height){
+        var frame=Rectangle.Intersect(new Rectangle(left,top,Math.Min(width,1600),Math.Min(height,1600)),new Rectangle(GetSystemMetrics(76),GetSystemMetrics(77),GetSystemMetrics(78),GetSystemMetrics(79)));
+        if(frame.Width<6||frame.Height<6)return null;
+        using(var image=new Bitmap(frame.Width,frame.Height,PixelFormat.Format32bppArgb)){
+            using(var g=Graphics.FromImage(image))g.CopyFromScreen(frame.Left,frame.Top,0,0,frame.Size,CopyPixelOperation.SourceCopy);
+            return Region(image,frame);
+        }
+    }
     [MTAThread]public static void Main(string[] args){
         Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);try{SetProcessDpiAwarenessContext(new IntPtr(-4));}catch{}
         if(args.Length==1&&args[0]=="--status"){Send(NeuralOcrReader.Status());return;}
@@ -72,9 +89,17 @@ public static class ScreenOcr {
                 using(var g=Graphics.FromImage(image))g.DrawImageUnscaled(original,0,0);double px=Double.Parse(args[2],System.Globalization.CultureInfo.InvariantCulture),py=Double.Parse(args[3],System.Globalization.CultureInfo.InvariantCulture);Send(Find(Recognize(image,px,py),px,py,0,0));
             }return;
         }
+        if(args.Length==2&&args[0]=="--image-region"){
+            using(var original=new Bitmap(args[1]))using(var image=new Bitmap(original.Width,original.Height,PixelFormat.Format32bppArgb)){
+                using(var g=Graphics.FromImage(image))g.DrawImageUnscaled(original,0,0);Send(Region(image,new Rectangle(0,0,image.Width,image.Height)));
+            }return;
+        }
+        if(args.Length==5&&args[0]=="--region"){Send(ReadRegion(Int32.Parse(args[1]),Int32.Parse(args[2]),Int32.Parse(args[3]),Int32.Parse(args[4])));return;}
         string line;while((line=Console.ReadLine())!=null){try{
             if(line=="status"){Send(NeuralOcrReader.Status());continue;}
-            var values=line.Split(' ');Send(ReadScreen(Int32.Parse(values[0]),Int32.Parse(values[1]),Int64.Parse(values[2]),Int64.Parse(values[3])));
+            var values=line.Split(' ');
+            if(values.Length==5&&values[0]=="region"){Send(ReadRegion(Int32.Parse(values[1]),Int32.Parse(values[2]),Int32.Parse(values[3]),Int32.Parse(values[4])));continue;}
+            Send(ReadScreen(Int32.Parse(values[0]),Int32.Parse(values[1]),Int64.Parse(values[2]),Int64.Parse(values[3])));
         }catch{Send(null);}}
     }
 }

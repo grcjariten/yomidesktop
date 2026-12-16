@@ -12,7 +12,7 @@ const root=process.env.YOMIDESKTOP_ROOT||(app.isPackaged?path.dirname(process.ex
 const data=process.env.YOMIDESKTOP_DATA||path.join(root,'data');fs.mkdirSync(data,{recursive:true});
 app.setName('YomiDesktop');app.setPath('userData',path.join(data,'profile'));
 const testMode=process.argv.includes('--self-test');
-let preferences={language:'en',scanKey:'shift',enabled:true,ocrEnabled:true,ankiServer:'http://127.0.0.1:8765',ankiKey:'',ankiDeck:'Yomitan',startAtLogin:false};
+let preferences={language:'en',scanKey:'shift',enabled:true,ocrEnabled:true,ankiServer:'http://127.0.0.1:8765',ankiKey:'',ankiDeck:'Yomitan',startAtLogin:false,gamePointer:'hold',gameStrength:'strong'};
 const preferencesFile=path.join(data,'preferences.json');
 const hadPreferences=fs.existsSync(preferencesFile);
 try{preferences={...preferences,...JSON.parse(fs.readFileSync(preferencesFile,'utf8'))};}catch{}
@@ -28,7 +28,7 @@ const phase=(key,vars={})=>({phase:t(key,vars),phaseKey:key,phaseVars:vars,ready
 const readyPhase=()=>phase('phase.ready',{key:scanKey().label});
 const ocrTitle=()=>{if(popupReady)popup.webContents.executeJavaScript(`document.getElementById('desktop-ocr').title=${JSON.stringify(t('popup.ocr'))}`).catch(()=>{});};
 const savePrefs=()=>{const tmp=preferencesFile+'.tmp';fs.writeFileSync(tmp,JSON.stringify(preferences,null,2));fs.renameSync(tmp,preferencesFile);};
-let mainWindow,engine,popup,tray,native,extensionId,shuttingDown=false,engineReady=false,popupReady=false;
+let mainWindow,engine,popup,pointerWindow,tray,native,extensionId,shuttingDown=false,engineReady=false,popupReady=false;
 let status={language:preferences.language,enabled:preferences.enabled,dictionaries:[],native:false,vlc:'',ankiKey:null,imported:0,total:0};
 let popupSize={width:400,height:250},scanLength=16,contextExtent=200,requestId=0,lastQueryKey='',lastCursor={x:0,y:0};
 let nativeBusySince=0,watchdog,vlcBridge,lastSourcePid=0,lastSourceWindow=0,lastUnsupported='';
@@ -126,9 +126,51 @@ async function startEngine(){
   await popup.loadURL(`chrome-extension://${extensionId}/desktop/popup.html`);await waitFor(popup,'Boolean(window.yomiDesktop)');popupReady=true;ocrTitle();
   popup.on('resize',()=>{if(popupVisible()){const b=popup.getBounds();popupSize={width:b.width,height:b.height};}});
   popup.on('close',e=>{if(!shuttingDown){e.preventDefault();hidePopup();}});
+  await createPointer();await createFrame();
   engineReady=true;sendOwnPids();
 }
-function sendOwnPids(){if(!native?.stdin?.writable)return;const pids=[process.pid,...BrowserWindow.getAllWindows().map(w=>w.webContents.getOSProcessId())];native.stdin.write(JSON.stringify({pids,enabled:preferences.enabled,extent:contextExtent,ocr:preferences.ocrEnabled,scanKey:scanKey().code})+'\n');}
+function sendOwnPids(){if(!native?.stdin?.writable)return;const pids=[process.pid,...BrowserWindow.getAllWindows().map(w=>w.webContents.getOSProcessId())];native.stdin.write(JSON.stringify({pids,enabled:preferences.enabled,extent:contextExtent,ocr:preferences.ocrEnabled,scanKey:scanKey().code,gameMode:gameModes[preferences.gamePointer]??1,gameStrong:preferences.gameStrength!=='light',shield:pointerReady()?Number(pointerWindow.getNativeWindowHandle().readBigUInt64LE(0)):0})+'\n');}
+// Game pointer: while a game holds the mouse, the reader lends its movements to a pointer drawn here.
+// It ignores the mouse, is left out of screenshots (so the OCR never reads it) and, like the popup, is
+// shown once and then only moved off screen and back. In the strong mode the reader gives it the focus
+// while the pointer is lent, so games that hear the mouse directly stop turning the camera.
+const gameModes={off:0,hold:1,toggle:2};
+let gameActive=false,gameHold=false;
+const pointerPage='<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden"><svg width="22" height="30" viewBox="0 0 22 30" xmlns="http://www.w3.org/2000/svg"><path d="M1.5 1.5v21.5l5.6-5.3 3.6 8.6 3.6-1.5-3.6-8.4h7.8z" fill="#f2a93b" stroke="#1d2027" stroke-width="1.6" stroke-linejoin="round"/></svg></body></html>';
+function createPointer(){
+  pointerWindow=new BrowserWindow({width:22,height:30,show:false,type:'toolbar',frame:false,transparent:true,backgroundColor:'#00000000',resizable:false,movable:false,minimizable:false,maximizable:false,skipTaskbar:true,hasShadow:false,alwaysOnTop:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,javascript:false,spellcheck:false,backgroundThrottling:false}});
+  pointerWindow.setIgnoreMouseEvents(true);pointerWindow.setContentProtection(true);pointerWindow.setAlwaysOnTop(true,'screen-saver');
+  pointerWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));pointerWindow.webContents.on('will-navigate',e=>e.preventDefault());
+  pointerWindow.on('close',e=>{if(!shuttingDown)e.preventDefault();});
+  return pointerWindow.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(pointerPage)).then(()=>{parkPointer();pointerWindow.showInactive();sendOwnPids();});
+}
+const pointerReady=()=>Boolean(pointerWindow&&!pointerWindow.isDestroyed());
+function parkPointer(){if(pointerReady())pointerWindow.setPosition(-32000,-32000);}
+// The tip sits one pixel past the point, so the reader never finds this window under the pointer.
+function movePointer(x,y){if(!pointerReady())return;const d=screen.screenToDipPoint({x,y});pointerWindow.setPosition(Math.round(d.x)+1,Math.round(d.y)+1);}
+// Frame drawn with Ctrl+Shift. The border sits just outside the framed area and the window is left out of
+// screenshots, so the OCR never reads it. Like the pointer, it is shown once and then only moved.
+const framePage='<!doctype html><html><body style="margin:0;background:transparent;overflow:hidden"><div style="position:fixed;inset:0;border:2px solid #f2a93b;outline:1px solid #1d2027;outline-offset:-3px;box-shadow:0 0 0 1px #1d2027"></div></body></html>';
+let frameWindow,frameSequence=0,frameTimer=null;
+function createFrame(){
+  frameWindow=new BrowserWindow({width:8,height:8,show:false,type:'toolbar',frame:false,transparent:true,backgroundColor:'#00000000',resizable:false,movable:false,minimizable:false,maximizable:false,skipTaskbar:true,hasShadow:false,alwaysOnTop:true,enableLargerThanScreen:true,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,javascript:false,spellcheck:false,backgroundThrottling:false}});
+  frameWindow.setIgnoreMouseEvents(true);frameWindow.setContentProtection(true);frameWindow.setAlwaysOnTop(true,'screen-saver');
+  frameWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));frameWindow.webContents.on('will-navigate',e=>e.preventDefault());
+  frameWindow.on('close',e=>{if(!shuttingDown)e.preventDefault();});
+  return frameWindow.loadURL('data:text/html;charset=utf-8,'+encodeURIComponent(framePage)).then(()=>{parkFrame();frameWindow.showInactive();});
+}
+const frameReady=()=>Boolean(frameWindow&&!frameWindow.isDestroyed());
+function parkFrame(){clearTimeout(frameTimer);frameTimer=null;if(frameReady())frameWindow.setBounds({x:-32000,y:-32000,width:8,height:8});}
+function showFrame(x0,y0,x1,y1){
+  if(!frameReady())return;
+  const r=screen.screenToDipRect(null,{x:Math.min(x0,x1),y:Math.min(y0,y1),width:Math.max(1,Math.abs(x1-x0)),height:Math.max(1,Math.abs(y1-y0))});
+  frameWindow.setBounds({x:Math.floor(r.x)-3,y:Math.floor(r.y)-3,width:Math.ceil(r.width)+6,height:Math.ceil(r.height)+6});frameWindow.moveTop();
+}
+// Clicks and the wheel of the lent mouse reach the popup's buttons and scroll it; a click elsewhere closes it.
+function gameInput(type,event,extra={}){
+  if(!popupVisible())return false;const p=screen.screenToDipPoint({x:event.x,y:event.y}),b=popup.getBounds();
+  if(!contained(p,b))return false;popup.webContents.sendInputEvent({type,x:Math.round(p.x-b.x),y:Math.round(p.y-b.y),...extra});return true;
+}
 function requestOcr(event){if(!preferences.ocrEnabled||!native?.stdin?.writable||!popupSession.accepts(event))return;native.stdin.write(JSON.stringify({ocrPoint:{x:event.x,y:event.y,sequence:event.sequence,gesture:event.gesture,window:event.hwnd}})+'\n');}
 // A non-activating window (focusable:false, so full-screen games keep the focus) stops receiving
 // mouse clicks once it has been hidden and shown again. So the popup is shown once and then only
@@ -136,7 +178,7 @@ function requestOcr(event){if(!preferences.ocrEnabled||!native?.stdin?.writable|
 let popupOpen=false;
 const popupVisible=()=>Boolean(popupOpen&&popup&&!popup.isDestroyed());
 function parkPopup(){const b=popup.getBounds();popup.setBounds({x:-32000,y:-32000,width:b.width,height:b.height});}
-function hidePopup(){popupSession.reset();requestId++;lastQueryKey='';if(popup&&!popup.isDestroyed()&&popupOpen){popupOpen=false;parkPopup();}vlcBridge?.release();}
+function hidePopup(){gameHold=false;popupSession.reset();requestId++;lastQueryKey='';if(popup&&!popup.isDestroyed()&&popupOpen){popupOpen=false;parkPopup();}vlcBridge?.release();}
 async function lookup(raw){
   if(!engineReady||!preferences.enabled||!popupReady)return;
   if(!popupSession.accepts({gesture:raw.nativeGesture,sequence:raw.nativeSequence}))return;
@@ -155,7 +197,7 @@ async function lookup(raw){
     const p=screen.screenToDipPoint({x:source.x,y:source.y});
     const a=source.rect?screen.screenToDipRect(null,{x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...p,width:1,height:1};
     const area=screen.getDisplayNearestPoint(p).workArea;
-    popup.setBounds(placePopup(a,popupSize,area));if(!popup.isVisible())popup.showInactive();popupOpen=true;popup.moveTop();
+    popup.setBounds(placePopup(a,popupSize,area));if(!popup.isVisible())popup.showInactive();popupOpen=true;popup.moveTop();if(gameActive&&pointerReady())pointerWindow.moveTop();
     popupSession.shown(anchor);
     lastUnsupported='';setStatus({...readyPhase(),lastLookupMs:Date.now()-started});
     vlcBridge?.hold(source);
@@ -172,8 +214,37 @@ function startNative(){
       case 'ready':popupSession.newReader();log('native-ready');setStatus({native:true});sendOwnPids();break;
       case 'shortcut-hook':log('shortcut-hook',event.ok?'ready':'polling-fallback');break;
       case 'ocr-ready':status.ocrAvailable=Boolean(event.available);setStatus({ocr:ocrText()});log('ocr-ready',event.available?'ja':'unavailable');break;
-      case 'shift-down':popupSession.shiftDown(event.gesture);break;
-      case 'pointer-move':popupSession.pointer(screen.screenToDipPoint({x:event.x,y:event.y}));break;
+      case 'shift-down':
+        gameHold=false;parkFrame();
+        // With the game pointer a new press starts a new look, it does not just close the open popup.
+        if(event.game){if(popupSession.active||popupVisible())hidePopup();popupSession.gameDown(event.gesture);}else popupSession.shiftDown(event.gesture);
+        break;
+      case 'pointer-move':{
+        const p=screen.screenToDipPoint({x:event.x,y:event.y});
+        if(event.game){movePointer(event.x,event.y);gameInput('mouseMove',event);}
+        // After the mouse goes back to the game, the popup stays until Esc, the key or a click.
+        if(!gameHold)popupSession.pointer(p);
+        break;
+      }
+      case 'game-pointer':
+        gameActive=Boolean(event.on);log('game-pointer',gameActive?`on ${event.reason} strong:${Boolean(event.strong)} ${event.focus||''}`:`off ${event.why||''}`);
+        if(gameActive){gameHold=false;movePointer(event.x,event.y);if(pointerReady())pointerWindow.moveTop();}else{gameHold=true;parkPointer();}
+        break;
+      case 'region-start':hidePopup();frameSequence=0;showFrame(event.x,event.y,event.x+1,event.y+1);break;
+      case 'region-move':showFrame(event.x0,event.y0,event.x1,event.y1);break;
+      case 'region-end':parkFrame();break;
+      case 'region-read':{
+        // A new look: the frame stays on screen while the OCR reads it.
+        hidePopup();popupSession.gameDown(event.gesture);popupSession.noteScan(event.sequence);frameSequence=event.sequence;
+        // Like after the game pointer: the popup stays until Esc, the key or a click elsewhere, wherever the mouse goes.
+        gameHold=true;
+        const anchor=screen.screenToDipRect(null,{x:event.x,y:event.y,width:event.width,height:event.height});
+        popupSession.begin(screen.screenToDipPoint({x:event.px,y:event.py}),anchor);
+        clearTimeout(frameTimer);frameTimer=setTimeout(parkFrame,8000);
+        break;
+      }
+      case 'game-click':if(!gameInput(event.down?'mouseDown':'mouseUp',event,{button:'left',clickCount:1})&&event.down&&popupVisible())hidePopup();break;
+      case 'game-wheel':gameInput('mouseWheel',event,{deltaX:0,deltaY:event.delta,wheelTicksX:0,wheelTicksY:event.delta/120,canScroll:true});break;
       case 'owner-attached':{const key=String(event.window),resolve=ownerRequests.get(key);if(resolve){ownerRequests.delete(key);resolve(event.ok);}break;}
       case 'cursor':{
         popupSession.noteScan(event.sequence);if(!popupSession.accepts(event))break;
@@ -184,6 +255,7 @@ function startNative(){
         break;
       }
       case 'result':{
+        if(frameSequence&&event.sequence===frameSequence){frameSequence=0;parkFrame();if(!event.data)setStatus(phase('phase.noText'));}
         if(!popupSession.accepts(event))break;
         if(event.data?.kind==='delegated')break;
         if(event.data?.kind==='unsupported'){
@@ -193,7 +265,7 @@ function startNative(){
         }else if(event.data)lookup({...event.data,nativeGesture:event.gesture,nativeSequence:event.sequence});else popupSession.empty();
         break;
       }
-      case 'escape':if(popupSession.active||popupVisible())hidePopup();break;
+      case 'escape':parkFrame();if(popupSession.active||popupVisible())hidePopup();break;
       case 'pointer-down':if(popupVisible()){if(!contained(screen.screenToDipPoint({x:event.x,y:event.y}),popup.getBounds()))hidePopup();}break;
       case 'foreground':if(event.pid!==process.pid&&(event.pid!==lastSourcePid||(lastSourceWindow&&event.hwnd!==lastSourceWindow)))hidePopup();break;
       case 'vlc-windows':vlcBridge?.windows(event.windows);break;
@@ -202,7 +274,7 @@ function startNative(){
       case 'raise-app':log('raise-anki',event.result);break;
     }
   });
-  native.on('exit',()=>{hidePopup();setStatus({native:false});if(!shuttingDown){log('native-restart');setTimeout(startNative,1000);}});
+  native.on('exit',()=>{gameActive=false;parkPointer();parkFrame();hidePopup();setStatus({native:false});if(!shuttingDown){log('native-restart');setTimeout(startNative,1000);}});
 }
 async function handleCommand(event,name,payload={}){
   if(!trustedWindow(event))throw new Error(t('err.unauthorized'));
@@ -217,6 +289,8 @@ async function handleCommand(event,name,payload={}){
     case 'import-progress':{if(event.sender!==engine?.webContents||!status.setupProgress)return false;setStatus({setupProgress:{...status.setupProgress,part:Math.max(0,Math.min(1,Number(payload.part)||0))}});return true;}
     case 'status':return {...status,ocr:ocrText(),scanKeyLabel:scanKey().label,preferences:{...preferences,ankiKey:undefined},version:app.getVersion()};
     case 'toggle':toggleEnabled(payload.enabled);return status;
+    case 'game-pointer':{const mode=String(payload.mode);if(!(mode in gameModes))throw new Error(t('err.command'));preferences.gamePointer=mode;savePrefs();sendOwnPids();return true;}
+    case 'game-strength':{const value=String(payload.value);if(value!=='strong'&&value!=='light')throw new Error(t('err.command'));preferences.gameStrength=value;savePrefs();sendOwnPids();return true;}
     case 'ocr-toggle':preferences.ocrEnabled=Boolean(payload.enabled);savePrefs();sendOwnPids();setStatus({ocr:ocrText()});return true;
     case 'settings':openEnginePage(`chrome-extension://${extensionId}/settings.html`);return true;
     case 'lookup':return lookup({...payload,source:'YomiDesktop',title:t('manual')});

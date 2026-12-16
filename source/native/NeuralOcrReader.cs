@@ -15,5 +15,7 @@ public static class NeuralOcrReader {
         worker.StandardInput.WriteLine(json.Serialize(request));worker.StandardInput.Flush();var response=worker.StandardOutput.ReadLineAsync();if(!response.Wait(ready?5000:60000)||response.Result==null){Close();return null;}ready=true;return response.Result;
     }catch{Close();return null;}}}
     public static State Status(){var value=Call(new{op="status"});return value==null?new State():json.Deserialize<State>(value);}
+    public sealed class RegionText{public string text;public int lines;}
+    public static RegionText Region(byte[] png){var value=Call(new{op="region",image=Convert.ToBase64String(png)});return value==null?null:json.Deserialize<RegionText>(value);}
     public static Model Recognize(byte[] png,double x,double y){var value=Call(new{image=Convert.ToBase64String(png),x=x,y=y});return value==null?null:json.Deserialize<Model>(value);}
 }

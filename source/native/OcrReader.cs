@@ -13,6 +13,10 @@ public static class OcrReader {
         }catch{Close();return null;}}
     }
     public static Status GetStatus(){var value=Call("status");return value==null?new Status():json.Deserialize<Status>(value);}
+    public static OcrLayout.Hit ReadRegion(int left,int top,int width,int height){
+        string value=Call("region "+left+" "+top+" "+width+" "+height);if(value==null)return null;
+        var hit=json.Deserialize<OcrLayout.Hit>(value);return hit!=null&&!String.IsNullOrEmpty(hit.text)&&hit.rect!=null?hit:null;
+    }
     public static OcrLayout.Hit Read(int x,int y,IntPtr window,long gesture){
         string value=Call(x+" "+y+" "+window.ToInt64()+" "+gesture);if(value==null)return null;
         var hit=json.Deserialize<OcrLayout.Hit>(value);return hit!=null&&!String.IsNullOrEmpty(hit.text)&&hit.rect!=null?hit:null;

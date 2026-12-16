@@ -4,7 +4,21 @@ Apri **YomiDesktop.exe** o il collegamento sul desktop. Punta una parola giappon
 
 Una nuova pressione di **Shift** chiude il popup. Si chiude anche quando allontani il cursore, con **Esc** o facendo clic fuori. Puoi attraversare il piccolo spazio fra la parola e il popup per entrare nella definizione e usare i pulsanti. Piccoli movimenti del cursore e una scansione OCR momentaneamente vuota sullo stesso punto non chiudono più la definizione valida.
 
+Se il puntatore non riesce a prendere una scritta (titoli decorati, lettere storte), tieni premuti **Ctrl+Shift** e muovi il mouse: disegni un riquadro arancione intorno alla scritta. Quando lasci i tasti, l’OCR legge tutto quello che c’è dentro. **Esc** annulla.
+
 Per cambiare tasto, clicca sul tasto mostrato nel pannello: puoi scegliere Shift, Ctrl, Alt oppure **Altro…** e premere il tasto che preferisci (meglio uno che non scrive lettere, come F2) o un tasto laterale del mouse. Il tasto del mouse scelto non fa più «indietro» nel browser finché YomiDesktop è attivo.
+
+## Giochi
+
+Nei giochi il mouse spesso gira la visuale oppure è bloccato o nascosto. Quando succede, tieni premuto il tasto: YomiDesktop ti presta un **puntatore arancione** tutto tuo. Lo muovi sulla parola e il popup appare da solo. Lasci il tasto e il mouse torna al gioco; il popup resta aperto finché non premi **Esc**, di nuovo il tasto o fai clic. Mentre tieni il tasto, i clic e la rotella vanno al popup (pulsanti Anki, audio, scorrimento) e non al gioco, ed **Esc** non apre il menu del gioco.
+
+Nel pannello, sotto **Giochi**, puoi scegliere:
+
+- **Tieni premuto il tasto** (predefinito) oppure **Premi per entrare e per uscire**, comodo per letture lunghe. **Spento** lascia il mouse sempre al gioco.
+- **Forte** (predefinito): la visuale resta ferma in tutti i giochi. Per riuscirci YomiDesktop prende il primo piano per un attimo, come con Alt+Tab, e lo restituisce quando lasci il tasto: qualche gioco si mette in pausa o abbassa l’audio mentre leggi.
+- **Leggero**: il gioco resta sempre in primo piano e non si ferma mai, ma nei giochi 3D che sentono il mouse direttamente la visuale può girare mentre punti la parola.
+
+Con il mouse libero (siti, immagini, giochi con la freccia visibile) tutto funziona come prima. I giochi a schermo intero esclusivo non perdono mai il primo piano: lì vale sempre il modo Leggero.
 
 Il programma è in inglese di base: l’italiano si sceglie da **Lingua** nel pannello o nella configurazione guidata.
 

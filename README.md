@@ -84,6 +84,7 @@ A small **OCR** label in the popup tells you when the text came from recognition
 ## Features
 
 - **Your key, your choice:** cursor + **Shift**, **Ctrl**, **Alt**, any other key (like F2) or a **mouse side button**. Click the key shown in the panel to change it. Press it again, press **Esc**, click elsewhere or move away to close. You can move into the popup to use its buttons.
+- **Frame it by hand:** when the pointer can't catch a word (decorated titles, tilted lettering), hold **Ctrl+Shift** and move the mouse to draw an orange frame around it. Let go and the OCR reads everything inside.
 - **Guided setup:** a short wizard picks your key, installs the recommended dictionaries and connects Anki step by step. You can run it again any time.
 - **Your Yomitan dictionaries:** import any Yomitan-format dictionary (JMdict/Jitendex, frequency lists, pitch accent…) and keep their order and settings.
 - **Anki in one click:** works with AnkiConnect, with the same card setup as Yomitan, plus the word's frequency and its source (video title or window name) in the notes.
@@ -132,9 +133,10 @@ You can untick any of them, or import any other Yomitan dictionary later from **
 
 ## Honest limits
 
-- OCR can still miss very small, blurry or heavily stylized characters.
+- OCR can still miss very small, blurry or heavily stylized characters. Framing the text by hand (**Ctrl+Shift**) often helps.
 - Windows that block screen capture (some DRM video players, protected apps) can't be read.
 - Exclusive fullscreen games may hide the popup: use borderless or windowed fullscreen.
+- **Game pointer:** when a game takes the mouse (camera control, locked or hidden cursor), hold the key and YomiDesktop lends you an orange pointer of your own; release it and the mouse goes back to the game. **Strong** (default) briefly takes the focus, like Alt+Tab, so the camera stays still in every game (a few games pause meanwhile); **Light** never takes the focus, but 3D games that read the mouse directly may still turn the camera. Set it under **Games** in the panel, together with hold / press-to-toggle / off.
 - The VLC module targets VLC 3.0.x (32 and 64 bit). Restart VLC once after the first start of YomiDesktop.
 
 ## Build from source

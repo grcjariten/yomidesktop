@@ -53,6 +53,18 @@ try:
     got,char,elapsed=at(image,515,20+3*38+18);times.append(elapsed)
     assert got==vertical and char==vertical[3],(got,char);count+=1
     got,char,_=at(image,900,300);assert got is None,got;count+=1  # blank area
+    # Frame drawn by hand (Ctrl+Shift): everything inside, in reading order.
+    def region(image):return call({'op':'region','image':encode(image)})['text']
+    font=ImageFont.truetype('C:/Windows/Fonts/YuGothR.ttc',22)
+    image=Image.new('RGB',(420,120),'#ffffff');draw=ImageDraw.Draw(image)
+    for i,text in enumerate(lines):draw.text((8,6+i*36),text,font=font,fill='#202020')
+    assert region(image)==''.join(lines),region(image);count+=1
+    image=Image.new('RGB',(110,34),'#ffffff');ImageDraw.Draw(image).text((6,4),'経営者',font=font,fill='#202020')
+    assert region(image)=='経営者',region(image);count+=1
+    image=Image.new('RGB',(120,280),'#ffffff');draw=ImageDraw.Draw(image);font=ImageFont.truetype('C:/Windows/Fonts/YuGothR.ttc',30)
+    for i,c in enumerate('日曜日に'):draw.text((70,10+i*38),c,font=font,fill='#101010')
+    for i,c in enumerate('会議です'):draw.text((15,10+i*38),c,font=font,fill='#101010')
+    assert region(image)=='日曜日に会議です',region(image);count+=1  # columns right to left
     print(json.dumps({'ok':True,'wordChecks':count,'engine':status['engine'],'pointerMs':round(1000*sorted(times)[len(times)//2])},ensure_ascii=False))
 finally:
     process.stdin.close()
