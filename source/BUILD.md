@@ -55,6 +55,8 @@ La GPU è scelta all’avvio misurando ogni scheda DirectML: su questo PC la RX 
 
 Il worker ricorda i rilevamenti dell’ultima immagine; ScreenOcr riusa la risposta finché copre il puntatore e altrimenti chiede di nuovo. La prima risposta del worker, con caricamento dei modelli e scelta della GPU, può richiedere circa 7 secondi: NeuralOcrReader e OcrReader attendono fino a 60/65 secondi solo per la prima risposta di ogni processo.
 
+Dopo un singhiozzo della GPU le sessioni DirectML possono restare rotte (errore a ogni lettura, oppure nessun riquadro trovato): il 17/12/2026 l’OCR è rimasto muto per ore finché il worker non è stato riavviato a mano. Ora, se una lettura fallisce, o se non trova testo e il rilevatore non trova più nemmeno la scritta di riscaldamento (controllo al massimo ogni 10 s), il worker scrive il motivo in `data/ocr-worker.log` e si chiude: ScreenOcr ne avvia uno nuovo alla lettura successiva (le prime una o due letture dopo il guasto restano vuote).
+
 `ocr-runtime/packages-gpu` contiene onnxruntime-directml 1.24.4 e ha la precedenza sul pacchetto CPU. Modelli aggiuntivi, fonti, licenze e SHA-256 sono in `ocr-runtime/manifest.json`. I pesi di charspot sono CC BY-NC-SA 4.0: solo uso non commerciale.
 
 `ocr-runtime/python.exe -X utf8 tests/neural-ocr.test.py` verifica la lettura dell’intera immagine, la riga sotto il puntatore con il carattere giusto, una colonna verticale e un’area vuota.

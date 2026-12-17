@@ -192,9 +192,16 @@ class Engine:
             self.readers = [CtcReader(RAPID / 'PP-OCRv6_rec_small.onnx')]; self.charspot = None
         # Warm every session before reporting ready, without reading the screen.
         blank = np.full((CANVAS[0], CANVAS[1], 3), 255, np.uint8); cv2.putText(blank, 'warm up', (40, 160), cv2.FONT_HERSHEY_SIMPLEX, 2, (0, 0, 0), 4)
-        for d in self.detectors: d(detector_input(blank), blank.shape[:2])
+        self.probe = (detector_input(blank), blank.shape[:2])
+        for d in self.detectors: d(*self.probe)
         for r in self.readers: r(blank[120:180, 30:400])
         if self.charspot: self.charspot(blank[120:180, 30:400])
+
+    def healthy(self):
+        """The warm-up text must still be found: after a GPU hiccup (driver reset, screen off and on) DirectML may
+        keep failing, or return empty detections, until its sessions are made again."""
+        try: return len(self.detectors[0](*self.probe)) > 0
+        except Exception: return False
 
     def name(self):
         if not self.full: return 'PP-OCRv6-small'
@@ -319,24 +326,43 @@ def decode(encoded):
     if image is None: raise ValueError('Invalid image')
     return image
 
+LOG = ROOT.parent / 'data' / 'ocr-worker.log'  # only problems are written here (stderr is not kept)
+def note(*parts):
+    log(*parts)
+    try:
+        with open(LOG, 'a', encoding='utf-8') as f: f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + ' '.join(map(str, parts)) + '\n')
+    except OSError: pass
+
+def answer(engine, query):
+    if query.get('op') == 'region': return engine.region(decode(query['image']))
+    x, y = query.get('x'), query.get('y')
+    return engine.recognize(decode(query['image']), None if x is None else float(x), None if y is None else float(y))
+
 def main():
-    engine = None; reply = sys.stdout
+    engine = None; reply = sys.stdout; checked = 0.0
     sys.stdout = sys.stderr  # ONNX Runtime prints provider fallbacks: keep stdout for JSON replies only
     try: engine = Engine()
-    except Exception as exc: log(type(exc).__name__, exc)
+    except Exception as exc: note('engine-error', type(exc).__name__, exc)
     finally: sys.stdout = reply
     for line in sys.stdin:
+        broken = None
         try:
             query = json.loads(line)
             if query.get('op') == 'status':
                 result = {'available': engine is not None, 'language': 'ja', 'engine': engine.name() if engine else None, 'local': True}
             elif engine is None: result = None
-            elif query.get('op') == 'region': result = engine.region(decode(query['image']))
             else:
-                x, y = query.get('x'), query.get('y')
-                result = engine.recognize(decode(query['image']), None if x is None else float(x), None if y is None else float(y))
+                try: result = answer(engine, query)
+                except Exception as exc: broken = f'read-error {type(exc).__name__} {exc}'[:300]; result = None
+                else:
+                    empty = not (result and (result.get('lines') or result.get('text')))
+                    if empty and engine.device is not None and time.monotonic() - checked > 10:
+                        checked = time.monotonic()
+                        if not engine.healthy(): broken = 'gpu-silent'
         except Exception as exc:
-            log(type(exc).__name__); result = None
+            note('error', type(exc).__name__, exc); result = None
         print(json.dumps(result, ensure_ascii=False, separators=(',', ':')), flush=True)
+        # A GPU session that failed keeps failing (seen after a GPU hiccup): quit, ScreenOcr starts a fresh worker on the next read.
+        if broken: note(broken, '-> restart'); os._exit(3)
 
 if __name__ == '__main__': main()
