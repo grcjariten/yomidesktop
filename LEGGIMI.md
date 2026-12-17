@@ -26,7 +26,7 @@ La X del pannello lascia il programma attivo vicino all’orologio. Lo switch in
 
 ## Lettura del testo
 
-Il programma prova prima i tre lettori del testo originale. Se l’applicazione non espone il carattere sotto il cursore, usa automaticamente l’OCR locale per il giapponese. Dalla versione 1.4 l’OCR combina più lettori: uno per il testo delle app e due specializzati in manga, illustrazioni e scritte a mano. Quando la scheda video lo permette, la ricerca della scritta avviene lì e la risposta arriva in circa un decimo di secondo. Questo permette di cercare anche parole disegnate sullo schermo, nelle immagini e nelle app senza accessibilità del testo. Il gesto rimane **cursore + Shift**.
+Il programma prova prima i tre lettori del testo originale. Se l’applicazione non espone il carattere sotto il cursore, usa automaticamente l’OCR locale per il giapponese. Dalla versione 1.4 l’OCR combina più lettori: uno per il testo delle app e due specializzati in manga, illustrazioni e scritte a mano. Quando la scheda video lo permette, la ricerca della scritta avviene lì e la risposta arriva in circa un decimo di secondo. Dalla versione 2.6.1 occupa circa 0,9 GB di memoria della scheda video invece di 1,6. Questo permette di cercare anche parole disegnate sullo schermo, nelle immagini e nelle app senza accessibilità del testo. Il gesto rimane **cursore + Shift**.
 
 La piccola scritta **OCR** nel popup indica quando è stato usato il riconoscimento. Puoi disattivarlo dal pannello con **OCR automatico**. Motore, modelli e ambiente di esecuzione sono inclusi nella cartella del programma: non serve installare Python o scaricare modelli durante l’uso.
 

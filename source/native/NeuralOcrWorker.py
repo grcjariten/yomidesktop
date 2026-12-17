@@ -46,8 +46,11 @@ def cpu_session(path):
     so = ort.SessionOptions(); so.intra_op_num_threads = THREADS; so.inter_op_num_threads = 1
     return ort.InferenceSession(str(path), so, providers=['CPUExecutionProvider'])
 
-def gpu_session(path, device):
+def gpu_session(path, device, fixed=None):
+    """fixed: {input dimension name: size}. With every size known in advance DirectML plans the whole network at once:
+    the same output, a little faster, and about half the video memory of a session that accepts any size."""
     so = ort.SessionOptions(); so.enable_mem_pattern = False; so.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    for name, size in (fixed or {}).items(): so.add_free_dimension_override_by_name(name, size)
     return ort.InferenceSession(str(path), so, providers=[('DmlExecutionProvider', {'device_id': device}), 'CPUExecutionProvider'])
 
 def pick_gpu(model):
@@ -73,13 +76,25 @@ def detector_input(canvas):
     size = (max(32, int(round(int(w * ratio) / 32) * 32)), max(32, int(round(int(h * ratio) / 32) * 32)))
     return cv2.dnn.blobFromImage(cv2.resize(canvas, size), 1 / 127.5, size, (127.5, 127.5, 127.5), swapRB=False)
 
+CANVAS_INPUT = tuple(detector_input(np.zeros((CANVAS[0], CANVAS[1], 3), np.uint8)).shape[2:])  # (736, 1536)
+
 class Detector:
+    """On the GPU the pointer reads (always one canvas size) get a fixed-size session: ~1 GB of video memory for both
+    detectors instead of ~1.6 GB. Hand frames larger than the canvas get a session of any size made for that one image
+    and dropped right after, so their memory (up to 3 GB for a 1600×1600 frame) is never kept; they cost ~0.3 s more."""
     def __init__(self, path, device, thresh=0.3, box_thresh=0.5, unclip=1.6):
+        self.path, self.device = path, device
         self.session = gpu_session(path, device) if device is not None else cpu_session(path)
-        self.input = self.session.get_inputs()[0].name
+        self.input = self.session.get_inputs()[0].name; self.canvas = None
+        dims = self.session.get_inputs()[0].shape
+        if device is not None and all(isinstance(d, str) for d in (dims[0], dims[2], dims[3])):
+            self.session = gpu_session(path, device, dict(zip((dims[0], dims[2], dims[3]), (1,) + CANVAS_INPUT)))
+            self.canvas = (1, 3) + CANVAS_INPUT
         self.post = DBPostProcess(thresh=thresh, box_thresh=box_thresh, max_candidates=1000, unclip_ratio=unclip, use_dilation=True, score_mode='fast')
     def __call__(self, blob, shape):
-        pred = self.session.run(None, {self.input: blob})[0]
+        if self.canvas is None or blob.shape == self.canvas: pred = self.session.run(None, {self.input: blob})[0]
+        else:
+            once = gpu_session(self.path, self.device); pred = once.run(None, {self.input: blob})[0]; del once
         boxes, _ = self.post(pred, shape)
         return [np.asarray(b, np.float32) for b in boxes]
 
