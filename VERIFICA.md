@@ -1,3 +1,30 @@
+# Verifica tasti laterali del mouse — 20 dicembre 2026
+
+Scegliendo Mouse 5 come tasto, il clic sinistro smetteva di funzionare in tutto Windows finché YomiDesktop restava aperto. Causa: il tasto veniva premuto prima di diventare il tasto di ricerca, poi YomiDesktop tratteneva il rilascio; Windows lo credeva ancora premuto e mandava ogni clic alla finestra di YomiDesktop. Ora si trattiene il rilascio solo dei tasti di cui si è trattenuta la pressione. Nuova scelta **Mouse 4 + 5**: entrambi i tasti laterali avviano la ricerca.
+
+| Prova (TextProbe da solo, mouse simulato sopra una finestra di prova) | Prima | Dopo |
+| --- | --- | --- |
+| Premuto con Shift, diventa Mouse 5, rilasciato | Mouse 5 resta «premuto» per Windows | Rilascio arrivato, clic sinistro ok |
+| Mouse 4 + 5: entrambi avviano la ricerca, nessuno arriva alle finestre | — | 2 ricerche, clic sinistro ok |
+| Solo Mouse 5: Mouse 4 arriva normalmente alle finestre | — | ok |
+| Lettura spenta mentre il tasto è premuto | — | Rilascio trattenuto, nessun tasto incastrato |
+
+Non provato a mano con un mouse vero nell’app completa.
+
+# Verifica cattura dei giochi ingranditi da Windows — 20 dicembre 2026
+
+Con lo schermo al 125%, in 銀色、遥か (1280×720, ingrandito da Windows a 1600×900) il puntatore su 続きから mostrava × (ばつ). La foto della finestra arrivava alla misura del gioco e il punto letto era 1,25 volte più lontano dall’angolo: la «x» di Extra. Ora la foto è ingrandita come sullo schermo (dettagli in `source/BUILD.md`).
+
+| Prova (foto della finestra) | Prima | Dopo |
+| --- | --- | --- |
+| Gioco reale, menu del titolo, 17 punti su 5 voci | 0/17 (2 parole sbagliate, le altre vuote) | **17/17** |
+| Finestra di prova ingrandita da Windows, 2 modi × 12 punti | 0/24 | **24/24** |
+| Schermate da visual novel ingrandite: dialoghi 10, scelte 9, registro 24 punti | 0/43 (6 parole sbagliate) | **43/43** |
+| Finestre che gestiscono la scala, 2 modi × 12 punti | 24/24 | 24/24, foto identiche pixel per pixel |
+| Tempo di una foto della finestra ingrandita, mediana | 18,3 ms | 20,6 ms |
+
+«Prima» conta solo la foto della finestra: quando era vuota il programma ripiegava sulla foto dello schermo, che leggeva giusto ma con una seconda lettura. Le schermate da visual novel sono disegnate per la prova (Yu Gothic 26 px). Non provati: il gioco a schermo intero e la prova con Shift nel gioco reale (la finestra era coperta durante la prova).
+
 # Verifica YomiDesktop 1.4 — 19 novembre 2026
 
 L’OCR combina due rilevatori e tre lettori e vota il risultato (dettagli in `source/BUILD.md`). La prova misura la riga sotto il puntatore letta in modo esatto.

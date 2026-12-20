@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-using System;using System.Drawing;using System.Drawing.Imaging;using System.IO;using System.Runtime.InteropServices;using System.Text;using System.Web.Script.Serialization;
+using System;using System.Drawing;using System.Drawing.Drawing2D;using System.Drawing.Imaging;using System.IO;using System.Runtime.InteropServices;using System.Text;using System.Web.Script.Serialization;
 public static class ScreenOcr {
     [StructLayout(LayoutKind.Sequential)]struct POINT{public int x,y;}
     [StructLayout(LayoutKind.Sequential)]struct RECT{public int left,top,right,bottom;}
     [StructLayout(LayoutKind.Sequential)]struct MONITORINFO{public int size;public RECT monitor,work;public uint flags;}
     [DllImport("user32.dll")]static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")]static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")]static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
     [DllImport("user32.dll")]static extern IntPtr WindowFromPoint(POINT point);
     [DllImport("user32.dll")]static extern IntPtr GetAncestor(IntPtr window,uint flags);
     [DllImport("user32.dll")]static extern bool GetWindowRect(IntPtr window,out RECT rect);
@@ -29,14 +31,32 @@ public static class ScreenOcr {
         cachedModel=Recognize(image,x-crop.Left,y-crop.Top);cachedRect=crop;cachedHash=hash;cachedWindow=window;cachedGesture=gesture;cachedAt=Environment.TickCount;
         return Find(cachedModel,x-crop.Left,y-crop.Top,crop.Left,crop.Top);
     }
+    // Windows enlarges programs that ignore the screen scale (many older games: 銀色、遥か draws 1280×720 and is shown at
+    // 1600×900 with the screen at 125%), but PrintWindow returns them at their own size. The window's own size is its
+    // rectangle as the window itself sees it; without this the pointer read the text 1.25× further from the window corner.
+    static Size OwnSize(IntPtr window,Size shown){
+        try{
+            var previous=SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+            if(previous!=IntPtr.Zero)try{RECT own;if(GetWindowRect(window,out own)&&own.right>own.left&&own.bottom>own.top)return new Size(own.right-own.left,own.bottom-own.top);}
+                finally{SetThreadDpiAwarenessContext(previous);}
+        }catch(EntryPointNotFoundException){}  // Windows before 10 1607: no per-window scaling to undo
+        return shown;
+    }
     static bool CaptureWindow(IntPtr window,Rectangle crop,Bitmap image){
         RECT bounds;if(!GetWindowRect(window,out bounds))return false;
-        int width=bounds.right-bounds.left,height=bounds.bottom-bounds.top;
-        if(width<1||height<1||(long)width*height>32000000)return false;
-        using(var frame=new Bitmap(width,height,PixelFormat.Format32bppRgb)){
+        var shown=new Size(bounds.right-bounds.left,bounds.bottom-bounds.top);if(shown.Width<1||shown.Height<1)return false;
+        var own=OwnSize(window,shown);if((long)own.Width*own.Height>32000000)return false;
+        using(var frame=new Bitmap(own.Width,own.Height,PixelFormat.Format32bppRgb)){
             bool captured;using(var g=Graphics.FromImage(frame)){var dc=g.GetHdc();try{captured=PrintWindow(window,dc,2);}finally{g.ReleaseHdc(dc);}}
             if(!captured)return false;
-            using(var g=Graphics.FromImage(image))g.DrawImage(frame,new Rectangle(0,0,crop.Width,crop.Height),new Rectangle(crop.Left-bounds.left,crop.Top-bounds.top,crop.Width,crop.Height),GraphicsUnit.Pixel);
+            using(var g=Graphics.FromImage(image)){
+                if(own==shown)g.DrawImage(frame,new Rectangle(0,0,crop.Width,crop.Height),new Rectangle(crop.Left-bounds.left,crop.Top-bounds.top,crop.Width,crop.Height),GraphicsUnit.Pixel);
+                else{  // enlarged by Windows: take the same area from the window's own pixels and enlarge it as on the screen
+                    double sx=(double)own.Width/shown.Width,sy=(double)own.Height/shown.Height;
+                    g.InterpolationMode=InterpolationMode.HighQualityBilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
+                    g.DrawImage(frame,new RectangleF(0,0,crop.Width,crop.Height),new RectangleF((float)((crop.Left-bounds.left)*sx),(float)((crop.Top-bounds.top)*sy),(float)(crop.Width*sx),(float)(crop.Height*sy)),GraphicsUnit.Pixel);
+                }
+            }
         }return true;
     }
     static OcrLayout.Hit Find(NeuralOcrReader.Model model,double x,double y,int originX,int originY){

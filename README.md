@@ -83,7 +83,7 @@ A small **OCR** label in the popup tells you when the text came from recognition
 
 ## Features
 
-- **Your key, your choice:** cursor + **Shift**, **Ctrl**, **Alt**, any other key (like F2) or a **mouse side button**. Click the key shown in the panel to change it. Press it again, press **Esc**, click elsewhere or move away to close. You can move into the popup to use its buttons.
+- **Your key, your choice:** cursor + **Shift**, **Ctrl**, **Alt**, any other key (like F2) or a **mouse side button** (or both, with **Mouse 4 + 5**). Click the key shown in the panel to change it. Press it again, press **Esc**, click elsewhere or move away to close. You can move into the popup to use its buttons.
 - **Frame it by hand:** when the pointer can't catch a word (decorated titles, tilted lettering), hold **Ctrl+Shift** and move the mouse to draw an orange frame around it. Let go and the OCR reads everything inside.
 - **Guided setup:** a short wizard picks your key, installs the recommended dictionaries and connects Anki step by step. You can run it again any time.
 - **Your Yomitan dictionaries:** import any Yomitan-format dictionary (JMdict/Jitendex, frequency lists, pitch accent…) and keep their order and settings.

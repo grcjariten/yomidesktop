@@ -18,7 +18,7 @@ const hadPreferences=fs.existsSync(preferencesFile);
 try{preferences={...preferences,...JSON.parse(fs.readFileSync(preferencesFile,'utf8'))};}catch{}
 // Existing installs skip the setup wizard; a fresh install opens it.
 if(preferences.setupDone===undefined)preferences.setupDone=hadPreferences&&Boolean(preferences.ankiPrepared||fs.existsSync(path.join(data,'dictionary-import.json')));
-const scanKeys={shift:{code:0x10,label:'Shift',yomitan:'shift'},ctrl:{code:0x11,label:'Ctrl',yomitan:'ctrl'},alt:{code:0x12,label:'Alt',yomitan:'alt'}};
+const scanKeys={shift:{code:0x10,label:'Shift',yomitan:'shift'},ctrl:{code:0x11,label:'Ctrl',yomitan:'ctrl'},alt:{code:0x12,label:'Alt',yomitan:'alt'},mouse45:{code:0x07,label:'Mouse 4 + 5',yomitan:null}};
 const scanKey=()=>preferences.scanKey==='custom'&&preferences.customKey?{code:preferences.customKey.code,label:preferences.customKey.label,yomitan:null}:scanKeys[preferences.scanKey]||scanKeys.shift;
 const t=(key,vars)=>I18N.translator(preferences.language)(key,vars);
 const ankiText=key=>t(key||(preferences.ankiPrepared?'anki.prepared':'anki.todo'));

@@ -88,10 +88,16 @@ public static class TextProbe {
     static volatile int contextExtent=200;
     static long sequence=0;
     static int shiftPulse=0,escapePulse=0;
-    static volatile int scanKey=0x10; // Shift, Ctrl, Alt, any other key (not Esc) or the middle/side mouse buttons (0x04-0x06)
+    static volatile int scanKey=0x10; // Shift, Ctrl, Alt, any other key (not Esc), the middle/side mouse buttons (0x04-0x06) or 0x07 = both side buttons
     static volatile bool mouseHeld=false,mouseHookReady=false;
     static KeyboardHook mouseCallback=OnMouse;
-    static bool IsMouse(int key){return key>=0x04&&key<=0x06;}
+    static bool IsMouse(int key){return key>=0x04&&key<=0x07;}
+    static bool MouseKeyHas(int key,int button){return key==button||(key==0x07&&(button==0x05||button==0x06));}
+    // Buttons whose press was swallowed: only their release is swallowed too. A release without its press
+    // (the key was chosen while the button was down, or reading was switched on in between) must reach
+    // Windows, or Windows thinks the button is still held and sends every click to one window.
+    static bool[] mouseSwallowed=new bool[8];
+    static bool MouseHeldNow(int key){for(int b=0x04;b<=0x06;b++)if(mouseSwallowed[b]&&MouseKeyHas(key,b))return true;return false;}
     static int ModifierKey(int key){switch(key){case 0xA0:case 0xA1:return 0x10;case 0xA2:case 0xA3:return 0x11;case 0xA4:case 0xA5:return 0x12;default:return key;}}
     static uint hookThreadId;
     static volatile bool keyboardHookReady=false;
@@ -208,11 +214,14 @@ public static class TextProbe {
     static IntPtr OnMouse(int code,IntPtr message,IntPtr data){
         int key=scanKey;
         if(code>=0&&resting)wake.Set();
-        if(code>=0&&enabled&&IsMouse(key)){
+        if(code>=0){
             int m=message.ToInt32(),button=0;bool down=false;
             if(m==0x207||m==0x208){button=0x04;down=m==0x207;}
             else if(m==0x20B||m==0x20C){int x=(Marshal.ReadInt32(data,8)>>16)&0xFFFF;button=x==1?0x05:x==2?0x06:0;down=m==0x20B;}
-            if(button==key){if(down){mouseHeld=true;Interlocked.Exchange(ref shiftPulse,1);}else mouseHeld=false;return new IntPtr(1);}
+            if(button!=0){
+                if(down&&enabled&&MouseKeyHas(key,button)){mouseSwallowed[button]=true;mouseHeld=true;Interlocked.Exchange(ref shiftPulse,1);return new IntPtr(1);}
+                if(!down&&mouseSwallowed[button]){mouseSwallowed[button]=false;mouseHeld=MouseHeldNow(key);return new IntPtr(1);}
+            }
         }
         if(code>=0&&gameOn){var swallowed=GameMouse(message.ToInt32(),data);if(swallowed!=IntPtr.Zero)return swallowed;}
         return CallNextHookEx(IntPtr.Zero,code,message,data);
@@ -377,7 +386,7 @@ public static class TextProbe {
             string line;while((line=Console.ReadLine())!=null) {
                 try{
                     var d=json.Deserialize<Dictionary<string,object>>(line);
-                    if(d.ContainsKey("scanKey")){int k=Convert.ToInt32(d["scanKey"]);if(k>=0x04&&k<=0xFE&&k!=0x07&&k!=0x1B){if(k!=scanKey)mouseHeld=false;scanKey=k;}}
+                    if(d.ContainsKey("scanKey")){int k=Convert.ToInt32(d["scanKey"]);if(k>=0x04&&k<=0xFE&&k!=0x1B){if(k!=scanKey)mouseHeld=false;scanKey=k;}}
                     if(d.ContainsKey("enabled"))enabled=Convert.ToBoolean(d["enabled"]);
                     if(d.ContainsKey("extent"))contextExtent=Math.Max(50,Math.Min(2000,Convert.ToInt32(d["extent"])));
                     if(d.ContainsKey("ocr"))ocrEnabled=Convert.ToBoolean(d["ocr"]);

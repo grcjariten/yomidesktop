@@ -8,7 +8,7 @@ en:{
   // Main window
   'loading':'Loading dictionaries…','loading.import':'Installing your dictionaries…',
   'switch.title':'Turn YomiDesktop on or off','on':'On','paused':'Paused',
-  'hero':'Point at a word and hold','key.title':'Change key','key.menu':'Key:','key.other':'Other…',
+  'hero':'Point at a word and hold','key.title':'Change key','key.menu':'Key:','key.mouse45':'Mouse 4 + 5','key.other':'Other…',
   'key.capture':'Press the key or the mouse side button you want to use. Better a key that doesn’t type letters, like F2. <kbd>Esc</kbd> cancels.',
   'mouse.middle':'Middle click','mouse.back':'Mouse 4','mouse.forward':'Mouse 5',
   'options':'⚙ YomiDesktop options','ocr.title':'Also read images (OCR)','ocr.preparing':'Preparing OCR…',
@@ -69,7 +69,7 @@ en:{
 it:{
   'loading':'Caricamento dei dizionari…','loading.import':'Installazione dei tuoi dizionari…',
   'switch.title':'Accendi o spegni YomiDesktop','on':'Attivo','paused':'In pausa',
-  'hero':'Punta la parola e tieni premuto','key.title':'Cambia tasto','key.menu':'Tasto:','key.other':'Altro…',
+  'hero':'Punta la parola e tieni premuto','key.title':'Cambia tasto','key.menu':'Tasto:','key.mouse45':'Mouse 4 + 5','key.other':'Altro…',
   'key.capture':'Premi il tasto o il tasto laterale del mouse che vuoi usare. Meglio un tasto che non scrive, come F2. <kbd>Esc</kbd> annulla.',
   'mouse.middle':'Clic centrale','mouse.back':'Mouse 4','mouse.forward':'Mouse 5',
   'options':'⚙ Opzioni YomiDesktop','ocr.title':'Leggi anche le immagini (OCR)','ocr.preparing':'Preparazione OCR…',

@@ -6,7 +6,7 @@ Una nuova pressione di **Shift** chiude il popup. Si chiude anche quando allonta
 
 Se il puntatore non riesce a prendere una scritta (titoli decorati, lettere storte), tieni premuti **Ctrl+Shift** e muovi il mouse: disegni un riquadro arancione intorno alla scritta. Quando lasci i tasti, l’OCR legge tutto quello che c’è dentro. **Esc** annulla.
 
-Per cambiare tasto, clicca sul tasto mostrato nel pannello: puoi scegliere Shift, Ctrl, Alt oppure **Altro…** e premere il tasto che preferisci (meglio uno che non scrive lettere, come F2) o un tasto laterale del mouse. Il tasto del mouse scelto non fa più «indietro» nel browser finché YomiDesktop è attivo.
+Per cambiare tasto, clicca sul tasto mostrato nel pannello: puoi scegliere Shift, Ctrl, Alt oppure **Altro…** e premere il tasto che preferisci (meglio uno che non scrive lettere, come F2) o un tasto laterale del mouse. Con **Mouse 4 + 5** funzionano entrambi i tasti laterali. Il tasto del mouse scelto non fa più «indietro» nel browser finché YomiDesktop è attivo.
 
 ## Giochi
 
@@ -30,7 +30,7 @@ Il programma prova prima i tre lettori del testo originale. Se l’applicazione 
 
 La piccola scritta **OCR** nel popup indica quando è stato usato il riconoscimento. Puoi disattivarlo dal pannello con **OCR automatico**. Motore, modelli e ambiente di esecuzione sono inclusi nella cartella del programma: non serve installare Python o scaricare modelli durante l’uso.
 
-L’OCR elabora in memoria una piccola zona intorno al cursore, senza salvare o inviare immagini. Prima chiede i pixel alla finestra sorgente; se non è possibile ottenere il testo in questo modo, riconosce i pixel dello schermo. Questo riduce le interferenze delle finestre sovrapposte e degli effetti del cursore. Non usa gli appunti. Per una carta creata tramite OCR anche la frase proviene dal testo riconosciuto.
+L’OCR elabora in memoria una piccola zona intorno al cursore, senza salvare o inviare immagini. Prima chiede i pixel alla finestra sorgente; se non è possibile ottenere il testo in questo modo, riconosce i pixel dello schermo. Questo riduce le interferenze delle finestre sovrapposte e degli effetti del cursore. Dal 20/12/2026 funziona anche con i giochi vecchi che Windows ingrandisce quando lo schermo è al 125% o più: prima la parola letta poteva essere un’altra, presa più in basso a destra. Non usa gli appunti. Per una carta creata tramite OCR anche la frase proviene dal testo riconosciuto.
 
 La copertura si amplia in generale, senza configurazioni separate per Telegram, WhatsApp o LINE. Le scritte a mano e gli effetti sonori dei manga sono ora riconosciuti molto più spesso, ma non sempre; l’OCR può ancora sbagliare su caratteri piccoli, sfocati o molto stilizzati; finestre protette dalla cattura possono restare illeggibili. Le verifiche di questa build sono descritte in **VERIFICA.md**.
 
