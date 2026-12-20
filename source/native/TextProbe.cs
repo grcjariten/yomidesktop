@@ -87,6 +87,9 @@ public static class TextProbe {
     static volatile bool ocrEnabled=true;
     static volatile int contextExtent=200;
     static long sequence=0;
+    // A read takes ~0.1-0.2 s. Hand tremor smaller than this (physical px) neither starts a new read nor throws away the
+    // one in progress: with 2 px, the popup on a 2560×1440 screen often never appeared until the mouse was dead still.
+    const int Steady=6;
     static int shiftPulse=0,escapePulse=0;
     static volatile int scanKey=0x10; // Shift, Ctrl, Alt, any other key (not Esc), the middle/side mouse buttons (0x04-0x06) or 0x07 = both side buttons
     static volatile bool mouseHeld=false,mouseHookReady=false;
@@ -336,8 +339,8 @@ public static class TextProbe {
                 long gesture=Convert.ToInt64(current["gesture"]);bool region=current.ContainsKey("width");
                 var result=region?(ocrEnabled?OcrRegion(x,y,Convert.ToInt32(current["width"]),Convert.ToInt32(current["height"])):null):current.ContainsKey("ocrOnly")?(ocrEnabled?OcrPoint(x,y,gesture):null):ReadPoint(x,y,gesture);
                 POINT now=Pointer();
-                // A frame stays valid wherever the pointer goes; a point only while the pointer is still on it.
-                if(seq==Interlocked.Read(ref sequence)&&enabled&&(region||Math.Abs(now.X-x)<=2&&Math.Abs(now.Y-y)<=2&&GetAncestor(WindowFromPoint(now),2).ToInt64()==Convert.ToInt64(current["window"])))
+                // A frame stays valid wherever the pointer goes; a point only while the pointer is still on it (within Steady px).
+                if(seq==Interlocked.Read(ref sequence)&&enabled&&(region||Math.Abs(now.X-x)<=Steady&&Math.Abs(now.Y-y)<=Steady&&GetAncestor(WindowFromPoint(now),2).ToInt64()==Convert.ToInt64(current["window"])))
                     Send(new{kind="result",sequence=seq,gesture=Convert.ToInt64(current["gesture"]),data=result});
             } catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
             catch(Exception ex){Send(new{kind="provider-error",error=ex.GetType().Name});}
@@ -456,7 +459,7 @@ public static class TextProbe {
             if(p.X!=px||p.Y!=py){Send(new{kind="pointer-move",x=p.X,y=p.Y,game=gameOn});px=p.X;py=p.Y;}
             if(startGesture){gesture++;Send(new{kind="shift-down",gesture=gesture,x=p.X,y=p.Y,game=gameOn});}
             bool mouse=(GetAsyncKeyState(0x01)&0x8000)!=0;if(mouse&&!previousMouse&&!gameOn)Send(new{kind="pointer-down",x=p.X,y=p.Y});previousMouse=mouse;
-            if((gesture>0||!hooked)&&(held||startGesture)&&enabled&&(p.X!=lx||p.Y!=ly||!previousHeld||startGesture)) {
+            if((gesture>0||!hooked)&&(held||startGesture)&&enabled&&(Math.Abs((long)p.X-lx)>Steady||Math.Abs((long)p.Y-ly)>Steady||!previousHeld||startGesture)) {
                 long seq=Interlocked.Increment(ref sequence);
                 IntPtr pointed=WindowFromPoint(p);uint pointedPid;GetWindowThreadProcessId(pointed,out pointedPid);long window=GetAncestor(pointed,2).ToInt64();
                 Send(new{kind="cursor",x=p.X,y=p.Y,pid=pointedPid,hwnd=window,shift=true,sequence=seq,gesture=gesture,delegated=ProcessName(pointedPid).Equals("vlc",StringComparison.OrdinalIgnoreCase)});

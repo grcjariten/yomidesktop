@@ -15,3 +15,9 @@ test('OCR box rounding cannot immediately dismiss the result at its scan point',
 test('small pointer jitter and a missed OCR scan preserve the current popup',()=>{const t=setup();t.open();t.session.pointer({x:33,y:15});t.session.begin({x:33,y:15});t.session.empty();t.tick();assert(t.visible);t.session.pointer({x:400,y:400});t.tick();assert(!t.visible);});
 test('an empty scan on a different word still closes the previous popup',()=>{const t=setup();t.open();t.session.pointer({x:400,y:400});t.session.begin({x:400,y:400});t.session.empty();t.tick();assert(!t.visible);});
 test('game pointer: a new press after the popup was closed starts a new look',()=>{const t=setup();t.session.shiftDown(1);t.session.noteScan(1);t.open();t.session.reset();t.session.gameDown(2);t.session.noteScan(2);assert(t.session.accepts({gesture:2,sequence:2}));assert(!t.session.accepts({gesture:1,sequence:1}));});
+test('a slow or curved trip from the word into the popup keeps it open',()=>{const t=setup();t.open();
+  // word at 10..30, popup at 10..210 × 40..140: drift right along the line, then down towards a button on the right
+  for(const p of [{x:45,y:20},{x:90,y:25},{x:150,y:33},{x:200,y:38}]){t.session.pointer(p);t.tick();assert(t.visible,JSON.stringify(p));}
+  t.session.pointer({x:200,y:60});t.tick();assert(t.visible);t.session.pointer({x:400,y:60});t.tick();assert(!t.visible);});
+test('leaving the way to the popup still closes it',()=>{const t=setup();t.open();t.session.pointer({x:60,y:20});t.tick();assert(t.visible);t.session.pointer({x:300,y:5});t.tick();assert(!t.visible);});
+test('after the pointer has been inside, the way back does not keep the popup',()=>{const t=setup();t.open();t.session.pointer({x:50,y:60});t.tick();t.session.pointer({x:50,y:35});t.tick();assert(!t.visible);});

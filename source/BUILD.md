@@ -25,7 +25,7 @@ Per la migrazione Firefox, durante questa installazione sono stati decodificati 
 
 `build-modern.ps1 -Compiler <percorso-zig>` compila `native/ModernTextReader.cpp` in `native/TextProbeModern.exe` con Zig 0.14.1, per x86_64-windows-gnu. Usa solo le API Windows per testo, coordinate e COM; il processo separato inizializza COM in MTA, gestisce il ridimensionamento del monitor e limita la durata delle richieste. Non usa OCR, appunti, selezioni simulate o accesso ai database delle chat.
 
-`popup-session.cjs` segue il cursore anche a Shift rilasciato, concede 180 ms per attraversare lo spazio verso il popup e invalida i risultati arrivati dopo una chiusura. Ogni pressione di Shift ha un identificatore; una seconda pressione chiude senza riaprire con risultati della stessa pressione.
+`popup-session.cjs` segue il cursore anche a Shift rilasciato, concede 180 ms per attraversare lo spazio verso il popup, e nessun limite finché il puntatore resta nella zona fra la parola e il popup (più 16 DIP di margine) e non c’è ancora entrato e invalida i risultati arrivati dopo una chiusura. Ogni pressione di Shift ha un identificatore; una seconda pressione chiude senza riaprire con risultati della stessa pressione.
 
 `node --test tests/core.test.cjs tests/popup-session.test.cjs` esegue dodici controlli. `YOMIDESKTOP_INTERACTION_REGRESSION=1` verifica la chiusura della finestra reale e il campo Significato vuoto. `YOMIDESKTOP_MODERN_REGRESSION=1` verifica dieci punti giapponesi tramite UIA3, inclusi caratteri supplementari Unicode, e la ricerca sulla posizione reale a schermo.
 

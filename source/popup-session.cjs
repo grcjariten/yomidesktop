@@ -2,6 +2,17 @@
 const {contained}=require('./core.cjs');
 
 // Pointer tracking is independent of Shift, including the journey into the popup.
+const OnTheWayMargin=16;  // DIP
+// Point inside the convex hull of the given points (monotone chain).
+function insideHull(points,p){
+  const pts=[...points].sort((a,b)=>a.x-b.x||a.y-b.y);
+  const cross=(o,a,b)=>(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
+  const half=list=>{const h=[];for(const q of list){while(h.length>=2&&cross(h[h.length-2],h[h.length-1],q)<=0)h.pop();h.push(q);}h.pop();return h;};
+  const hull=[...half(pts),...half([...pts].reverse())];
+  for(let i=0;i<hull.length;i++)if(cross(hull[i],hull[(i+1)%hull.length],p)<0)return false;
+  return hull.length>=3;
+}
+
 class PopupSession {
   constructor({visible,bounds,close,delay=180,schedule=setTimeout,cancel=clearTimeout}){
     Object.assign(this,{visible,bounds,close,delay,schedule,cancel});
@@ -42,11 +53,21 @@ class PopupSession {
     const nearby=anchor&&contained(this.point,{x:anchor.x-6,y:anchor.y-6,width:anchor.width+12,height:anchor.height+12});
     return nearby||Boolean(origin&&Math.abs(this.point.x-origin.x)<=8&&Math.abs(this.point.y-origin.y)<=8);
   }
+  // On the way into the popup the hand rarely moves straight or fast: anywhere in the area spanned by the word and
+  // the popup (plus a margin) keeps it open for as long as it takes. Once the pointer has been inside, leaving it
+  // closes after the usual delay.
+  onTheWay(){
+    if(!this.point||!this.anchor||!this.visible())return false;
+    const popup=this.bounds();if(!popup)return false;
+    const m=OnTheWayMargin,corners=[];
+    for(const r of [this.anchor,popup])for(const x of [r.x-m,r.x+r.width+m])for(const y of [r.y-m,r.y+r.height+m])corners.push({x,y});
+    return insideHull(corners,this.point);
+  }
   pointer(point){this.point=point;this.check();}
   check(){
     if(!this.active||!this.point)return;
     if(this.visible()&&contained(this.point,this.bounds())){this.entered=true;this.cancelClose();return;}
-    if(!this.entered&&this.atSource()){this.cancelClose();return;}
+    if(!this.entered&&(this.atSource()||this.onTheWay())){this.cancelClose();return;}
     if(this.timer===null)this.timer=this.schedule(()=>{this.timer=null;this.close();},this.delay);
   }
 }

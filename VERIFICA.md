@@ -1,3 +1,24 @@
+# Tragitto verso la finestrella — 20 dicembre 2026
+
+Andando con il mouse dalla parola alla finestrella per cliccarci dentro, spesso la finestrella spariva: fuori dalla parola e fuori dalla finestrella c'erano solo 0,18 s. Ora, finché il puntatore resta nella zona fra la parola e la finestrella (con 16 DIP di margine) e non c'è ancora entrato, la finestrella resta aperta senza limite di tempo. Se il puntatore va altrove, o esce dopo esserci entrato, si chiude come prima.
+
+| Prova | Risultato |
+| --- | --- |
+| Prove automatiche (tragitto lento e in curva, uscita dal tragitto, ritorno dopo essere entrati) | 22/22 |
+
+Non verificato: prova a mano nel gioco.
+
+# Tolleranza ai piccoli movimenti del puntatore — 20 dicembre 2026
+
+Nel gioco 銀色、遥か il riquadro a volte non si apriva finché il mouse non era perfettamente fermo. Una lettura dura circa 0,15 s e veniva buttata (e ricominciata) se nel frattempo il puntatore si spostava di più di 2 pixel. Ora la soglia è 6 pixel fisici (`Steady` in TextProbe): un tremolio della mano non avvia una nuova lettura e non cancella quella in corso.
+
+| Prova | Risultato |
+| --- | --- |
+| Zona utile attorno alla riga «ぽんぽんと雪» (foto reale, OCR) | legge fino a ~13 px sopra e sotto le lettere: non serve allargarla |
+| Compilazione e sostituzione nell'app installata | ok, riavvio automatico, lettore pronto |
+
+Non verificato: prova a mano nel gioco (la fa Giuseppe).
+
 # Verifica tasti laterali del mouse — 20 dicembre 2026
 
 Scegliendo Mouse 5 come tasto, il clic sinistro smetteva di funzionare in tutto Windows finché YomiDesktop restava aperto. Causa: il tasto veniva premuto prima di diventare il tasto di ricerca, poi YomiDesktop tratteneva il rilascio; Windows lo credeva ancora premuto e mandava ogni clic alla finestra di YomiDesktop. Ora si trattiene il rilascio solo dei tasti di cui si è trattenuta la pressione. Nuova scelta **Mouse 4 + 5**: entrambi i tasti laterali avviano la ricerca.
