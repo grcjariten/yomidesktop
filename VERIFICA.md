@@ -1,3 +1,16 @@
+# Pulsanti del popup sordi dopo la prima ricerca — 29 dicembre 2026
+
+Segnalazione [#2](https://github.com/grcjariten/yomidesktop/issues/2) su GitHub: dopo la prima ricerca i pulsanti del popup non rispondevano più e il testo non si poteva selezionare. Causa: il popup chiuso viene parcheggiato fuori dallo schermo; Chromium lo crede coperto, spegne la parte che riceve i clic e, con `focusable:false` e `backgroundThrottling:false`, non la riaccende più ([electron#56379](https://github.com/electron/electron/issues/56379)). Con lo schermo al 125% il difetto non si vedeva: l'arrotondamento delle misure ridimensionava il popup di un pixel e lo risvegliava per caso. Ora YomiDesktop spegne quel controllo di Chromium (`CalculateNativeWinOcclusion`).
+
+| Prova nel programma vero (`YOMIDESKTOP_POPUP_CLICKS=1`: clic veri del mouse, dizionario finto) | Prima | Dopo |
+| --- | --- | --- |
+| Schermo al 100%: clic alla prima apertura | arriva | arriva |
+| Schermo al 100%: clic dopo averlo chiuso e riaperto (0,4, 2,5 e 1 s) | 0/3 | **3/3** |
+| Schermo al 100%: testo selezionato con il mouse dopo tre riaperture | no | **sì** |
+| Schermo al 125%: clic dopo averlo chiuso e riaperto, testo selezionato | — | 3/3, sì |
+
+Il 100% è simulato su questo PC con `--force-device-scale-factor=1`. Non provato sul PC di chi ha fatto la segnalazione.
+
 # Ricerca persa dopo il clic — 26 dicembre 2026
 
 Con un clic veloce la ricerca spariva se la mano si muoveva appena: parte una sola lettura (~0,15 s) e veniva buttata se nel frattempo il puntatore si spostava di oltre 6 pixel, senza rifarla perché il tasto era già stato lasciato. Dopo una ricerca persa spesso andava a vuoto anche il clic successivo, speso per «chiudere» un popup mai comparso. Con il popup aperto, il clic su una parola vicina lo chiudeva e basta. Ora un clic cerca sempre il punto in cui è stato premuto (regole in `source/BUILD.md`).
