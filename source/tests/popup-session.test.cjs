@@ -3,7 +3,7 @@ const {PopupSession}=require('../popup-session.cjs');
 function setup(){
   let visible=false,timer=null,closes=0;const bounds={x:10,y:40,width:200,height:100};
   const session=new PopupSession({visible:()=>visible,bounds:()=>bounds,close:()=>{visible=false;closes++;session.reset();},schedule:fn=>{timer=fn;return fn;},cancel:id=>{if(timer===id)timer=null;}});
-  return {session,bounds,get closes(){return closes;},get visible(){return visible;},open(){session.begin({x:15,y:15},{x:10,y:10,width:20,height:20});visible=true;session.shown({x:10,y:10,width:20,height:20});},tick(){const fn=timer;timer=null;fn?.();}};
+  return {session,bounds,get closes(){return closes;},get visible(){return visible;},open(still=true){if(still)session.pointer({x:15,y:15});session.begin({x:15,y:15},{x:10,y:10,width:20,height:20},true);visible=true;session.shown({x:10,y:10,width:20,height:20});},tick(){const fn=timer;timer=null;fn?.();}};
 }
 test('moving out after releasing Shift closes popup',()=>{const t=setup();t.open();t.session.pointer({x:400,y:400});assert(t.visible);t.tick();assert(!t.visible);assert.equal(t.closes,1);});
 test('pointer can cross the gap into popup and use it',()=>{const t=setup();t.open();t.session.pointer({x:15,y:35});t.session.pointer({x:15,y:50});t.tick();assert(t.visible);t.session.pointer({x:250,y:50});t.tick();assert(!t.visible);});
@@ -20,4 +20,11 @@ test('a slow or curved trip from the word into the popup keeps it open',()=>{con
   for(const p of [{x:45,y:20},{x:90,y:25},{x:150,y:33},{x:200,y:38}]){t.session.pointer(p);t.tick();assert(t.visible,JSON.stringify(p));}
   t.session.pointer({x:200,y:60});t.tick();assert(t.visible);t.session.pointer({x:400,y:60});t.tick();assert(!t.visible);});
 test('leaving the way to the popup still closes it',()=>{const t=setup();t.open();t.session.pointer({x:60,y:20});t.tick();assert(t.visible);t.session.pointer({x:300,y:5});t.tick();assert(!t.visible);});
+test('a movement while the word is being read does not cancel the search',()=>{const t=setup();t.session.shiftDown(1,{x:15,y:15});t.session.noteScan(1);t.session.begin({x:15,y:15});
+  t.session.pointer({x:100,y:15});t.tick();assert(t.session.accepts({gesture:1,sequence:1}));t.session.pointer({x:400,y:400});t.tick();assert(!t.session.accepts({gesture:1,sequence:1}));});
+test('a hand that drifted before the popup appeared keeps it open, going further away closes it',()=>{const t=setup();t.session.begin({x:15,y:15});t.session.pointer({x:-80,y:15});t.open(false);
+  t.tick();assert(t.visible);t.session.pointer({x:-100,y:15});t.tick();assert(t.visible);t.session.pointer({x:-200,y:15});t.tick();assert(!t.visible);});
+test('a press while nothing is visible yet is a new look, not a close',()=>{const t=setup();t.session.shiftDown(1,{x:15,y:15});t.session.noteScan(1);t.session.begin({x:15,y:15});t.session.shiftDown(2,{x:15,y:15});t.session.noteScan(2);assert(t.session.accepts({gesture:2,sequence:2}));assert(!t.session.accepts({gesture:1,sequence:1}));});
+test('with the popup open, a press on another word looks it up, inside the popup it only closes',()=>{const t=setup();t.open();t.session.shiftDown(1,{x:80,y:20});assert(!t.visible);t.session.noteScan(1);assert(t.session.accepts({gesture:1,sequence:1}));
+  t.open();t.session.shiftDown(2,{x:80,y:80});assert(!t.visible);assert(!t.session.accepts({gesture:2,sequence:2}));});
 test('after the pointer has been inside, the way back does not keep the popup',()=>{const t=setup();t.open();t.session.pointer({x:50,y:60});t.tick();t.session.pointer({x:50,y:35});t.tick();assert(!t.visible);});

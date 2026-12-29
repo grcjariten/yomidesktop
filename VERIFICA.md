@@ -1,3 +1,21 @@
+# Ricerca persa dopo il clic — 26 dicembre 2026
+
+Con un clic veloce la ricerca spariva se la mano si muoveva appena: parte una sola lettura (~0,15 s) e veniva buttata se nel frattempo il puntatore si spostava di oltre 6 pixel, senza rifarla perché il tasto era già stato lasciato. Dopo una ricerca persa spesso andava a vuoto anche il clic successivo, speso per «chiudere» un popup mai comparso. Con il popup aperto, il clic su una parola vicina lo chiudeva e basta. Ora un clic cerca sempre il punto in cui è stato premuto (regole in `source/BUILD.md`).
+
+| Prova (`tests/pointer-sim.py`: mouse, schermo e dizionario finti, letture da 60, 150 e 220 ms) | Prima | Dopo |
+| --- | --- | --- |
+| Clic a mouse fermo | 6/6 | 6/6 |
+| Clic mentre il mouse si sposta di 5–80 px | 22/72 | **72/72** |
+| Mouse spostato di 8–40 px subito dopo il clic | 10/36 | **36/36** |
+| Secondo clic dopo uno andato a vuoto | 2/6 | **6/6** |
+| Popup aperto, clic su un’altra parola vicina | 0/12 | **12/12** |
+| Popup aperto, clic sulla stessa parola: lo chiude | 6/6 | 6/6 |
+| Tasto tenuto e mouse in movimento lento | 0/3 | **3/3** |
+| Totale (con altri 5 casi) | 58/157 | **157/157** |
+| Prove automatiche | 22/22 | 26/26 |
+
+Con letture da 220 ms e tasto tenuto, durante il movimento il popup compare di rado: conta la parola finale. Non verificato: prova a mano nel gioco (la fa Giuseppe).
+
 # Tragitto verso la finestrella — 20 dicembre 2026
 
 Andando con il mouse dalla parola alla finestrella per cliccarci dentro, spesso la finestrella spariva: fuori dalla parola e fuori dalla finestrella c'erano solo 0,18 s. Ora, finché il puntatore resta nella zona fra la parola e la finestrella (con 16 DIP di margine) e non c'è ancora entrato, la finestrella resta aperta senza limite di tempo. Se il puntatore va altrove, o esce dopo esserci entrato, si chiude come prima.

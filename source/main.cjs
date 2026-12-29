@@ -176,6 +176,9 @@ function requestOcr(event){if(!preferences.ocrEnabled||!native?.stdin?.writable|
 // mouse clicks once it has been hidden and shown again. So the popup is shown once and then only
 // moved off screen and back: popupOpen says whether the user can see it.
 let popupOpen=false;
+// Word in the popup. A press on another letter of the same word closes the popup like a press on its first letter.
+let shownWord=null,closedWord=null;
+const sameWord=(source,word)=>Boolean(word)&&source.nativeGesture===word.gesture&&source.source===word.source&&source.text===word.text&&source.offset>=word.offset&&source.offset<word.offset+word.length;
 const popupVisible=()=>Boolean(popupOpen&&popup&&!popup.isDestroyed());
 function parkPopup(){const b=popup.getBounds();popup.setBounds({x:-32000,y:-32000,width:b.width,height:b.height});}
 function hidePopup(){gameHold=false;popupSession.reset();requestId++;lastQueryKey='';if(popup&&!popup.isDestroyed()&&popupOpen){popupOpen=false;parkPopup();}vlcBridge?.release();}
@@ -183,7 +186,8 @@ async function lookup(raw){
   if(!engineReady||!preferences.enabled||!popupReady)return;
   if(!popupSession.accepts({gesture:raw.nativeGesture,sequence:raw.nativeSequence}))return;
   const source=validateSource(raw,scanLength);if(!source)return;
-  lastSourcePid=source.pid||0;lastSourceWindow=source.hwnd||0;
+  if(sameWord(source,closedWord)){popupSession.empty();return;}
+  closedWord=null;lastSourcePid=source.pid||0;lastSourceWindow=source.hwnd||0;
   const key=source.source+'\0'+source.text+'\0'+source.offset;
   const pointer=screen.screenToDipPoint({x:source.x,y:source.y});
   const anchor=source.rect?screen.screenToDipRect(null,{x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...pointer,width:1,height:1};
@@ -198,7 +202,7 @@ async function lookup(raw){
     const a=source.rect?screen.screenToDipRect(null,{x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...p,width:1,height:1};
     const area=screen.getDisplayNearestPoint(p).workArea;
     popup.setBounds(placePopup(a,popupSize,area));if(!popup.isVisible())popup.showInactive();popupOpen=true;popup.moveTop();if(gameActive&&pointerReady())pointerWindow.moveTop();
-    popupSession.shown(anchor);
+    shownWord={source:source.source,text:source.text,offset:source.offset,length:result.length||1};popupSession.shown(anchor);
     lastUnsupported='';setStatus({...readyPhase(),lastLookupMs:Date.now()-started});
     vlcBridge?.hold(source);
   }catch(e){if(id!==requestId)return;hidePopup();log('lookup-error',errorMessage(e));setStatus(phase('phase.failed',{key:scanKey().label}));}
@@ -215,9 +219,9 @@ function startNative(){
       case 'shortcut-hook':log('shortcut-hook',event.ok?'ready':'polling-fallback');break;
       case 'ocr-ready':status.ocrAvailable=Boolean(event.available);setStatus({ocr:ocrText()});log('ocr-ready',event.available?'ja':'unavailable');break;
       case 'shift-down':
-        gameHold=false;parkFrame();
+        gameHold=false;parkFrame();closedWord=!event.game&&popupVisible()&&shownWord?{...shownWord,gesture:event.gesture}:null;
         // With the game pointer a new press starts a new look, it does not just close the open popup.
-        if(event.game){if(popupSession.active||popupVisible())hidePopup();popupSession.gameDown(event.gesture);}else popupSession.shiftDown(event.gesture);
+        if(event.game){if(popupSession.active||popupVisible())hidePopup();popupSession.gameDown(event.gesture);}else popupSession.shiftDown(event.gesture,screen.screenToDipPoint({x:event.x,y:event.y}));
         break;
       case 'pointer-move':{
         const p=screen.screenToDipPoint({x:event.x,y:event.y});

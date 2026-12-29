@@ -90,6 +90,21 @@ public static class TextProbe {
     // A read takes ~0.1-0.2 s. Hand tremor smaller than this (physical px) neither starts a new read nor throws away the
     // one in progress: with 2 px, the popup on a 2560×1440 screen often never appeared until the mouse was dead still.
     const int Steady=6;
+    // A click is a press released within this time: it looks up the point where it was pressed, wherever the hand goes
+    // next. Only when the key stays down longer do the movements start new reads.
+    const int ClickTime=250;
+    static volatile bool heldNow=false;
+    static long reading=0;          // sequence of the read queued or in progress, 0 when there is none
+    static object leftBehind=null;  // read finished while the held pointer was already on another character
+    // Only the newest look may enter the queue: an older one arriving late must not take its place.
+    static void Queue(long seq,Dictionary<string,object> item){lock(queueLock){if(seq!=Interlocked.Read(ref sequence))return;Interlocked.Exchange(ref reading,seq);job=item;}ready.Set();}
+    // Is the pointer still on the character that was read?
+    static bool StillOn(object result,int x,int y,POINT now){
+        if(Math.Abs(now.X-x)<=Steady&&Math.Abs(now.Y-y)<=Steady)return true;
+        if(result==null)return false;
+        try{dynamic box=((dynamic)result).rect;return now.X>=box.x-Steady&&now.X<box.x+box.width+Steady&&now.Y>=box.y-Steady&&now.Y<box.y+box.height+Steady;}
+        catch(Microsoft.CSharp.RuntimeBinder.RuntimeBinderException){return false;}  // "unsupported"/"delegated" have no rectangle
+    }
     static int shiftPulse=0,escapePulse=0;
     static volatile int scanKey=0x10; // Shift, Ctrl, Alt, any other key (not Esc), the middle/side mouse buttons (0x04-0x06) or 0x07 = both side buttons
     static volatile bool mouseHeld=false,mouseHookReady=false;
@@ -333,18 +348,24 @@ public static class TextProbe {
         while(!exit) {
             ready.WaitOne(500);Dictionary<string,object> current;
             lock(queueLock){current=job;job=null;}
-            if(current==null)continue;busy=true;
+            if(current==null)continue;busy=true;long seq=Convert.ToInt64(current["sequence"]);object message=null;
             try {
-                long seq=Convert.ToInt64(current["sequence"]);int x=Convert.ToInt32(current["x"]),y=Convert.ToInt32(current["y"]);
+                int x=Convert.ToInt32(current["x"]),y=Convert.ToInt32(current["y"]);
                 long gesture=Convert.ToInt64(current["gesture"]);bool region=current.ContainsKey("width");
                 var result=region?(ocrEnabled?OcrRegion(x,y,Convert.ToInt32(current["width"]),Convert.ToInt32(current["height"])):null):current.ContainsKey("ocrOnly")?(ocrEnabled?OcrPoint(x,y,gesture):null):ReadPoint(x,y,gesture);
-                POINT now=Pointer();
-                // A frame stays valid wherever the pointer goes; a point only while the pointer is still on it (within Steady px).
-                if(seq==Interlocked.Read(ref sequence)&&enabled&&(region||Math.Abs(now.X-x)<=Steady&&Math.Abs(now.Y-y)<=Steady&&GetAncestor(WindowFromPoint(now),2).ToInt64()==Convert.ToInt64(current["window"])))
-                    Send(new{kind="result",sequence=seq,gesture=Convert.ToInt64(current["gesture"]),data=result});
-            } catch(ElementNotAvailableException){}catch(InvalidOperationException){}catch(COMException){}
-            catch(Exception ex){Send(new{kind="provider-error",error=ex.GetType().Name});}
-            finally{busy=false;}
+                // The window that was read must still be there; where the pointer went meanwhile does not matter for a
+                // frame or a click. With the key held, a character already left behind waits for the main loop, which
+                // reads the new place or, if the key was released in the meantime, sends this one.
+                if(!region&&GetAncestor(WindowFromPoint(new POINT{X=x,Y=y}),2).ToInt64()!=Convert.ToInt64(current["window"]))result=null;
+                message=new{kind="result",sequence=seq,gesture=gesture,data=result};
+                if(!region&&!current.ContainsKey("first")&&heldNow&&!StillOn(result,x,y,Pointer())){Interlocked.Exchange(ref leftBehind,message);message=null;}
+            } catch(Exception ex){
+                // Always answer, or the program would keep waiting for this read.
+                message=new{kind="result",sequence=seq,gesture=Convert.ToInt64(current["gesture"]),data=(object)null};
+                if(!(ex is ElementNotAvailableException||ex is InvalidOperationException||ex is COMException))Send(new{kind="provider-error",error=ex.GetType().Name});
+            }
+            if(message!=null&&enabled&&seq==Interlocked.Read(ref sequence))Send(message);
+            Interlocked.CompareExchange(ref reading,0,seq);busy=false;
         }
     }
     static object VlcWindows() {
@@ -398,7 +419,7 @@ public static class TextProbe {
                     if(d.ContainsKey("shield"))shieldWindow=Convert.ToInt64(d["shield"]);
                     if(d.ContainsKey("ocrPoint")){
                         var item=(Dictionary<string,object>)d["ocrPoint"];long seq=Convert.ToInt64(item["sequence"]);
-                        if(seq==Interlocked.Read(ref sequence)){lock(queueLock){item["ocrOnly"]=true;job=item;}ready.Set();}
+                        item["ocrOnly"]=true;item["first"]=true;Queue(seq,item);
                     }
                     if(d.ContainsKey("quit")){exit=true;break;}
                     if(d.ContainsKey("pids")){lock(own){own.Clear();foreach(object v in (System.Collections.IEnumerable)d["pids"])own.Add(Convert.ToInt32(v));}}
@@ -414,7 +435,7 @@ public static class TextProbe {
         Send(new{kind="ready",protocol=1});
         int lx=Int32.MinValue,ly=0,px=Int32.MinValue,py=0;long gesture=0;bool previousShift=false,previousHeld=false,previousEsc=false,previousMouse=false,ignoreUntilUp=false;int lastWindows=Environment.TickCount-1000,lastHeart=Environment.TickCount-1000;
         IntPtr previousForeground=GetForegroundWindow();
-        int idleX=Int32.MinValue,idleY=0,lastActive=Environment.TickCount;
+        int idleX=Int32.MinValue,idleY=0,lastActive=Environment.TickCount,pressed=0;
         while(!exit) {
             POINT real;GetCursorPos(out real);uint ignoredPid;
             IntPtr fg=GetForegroundWindow();if(fg!=previousForeground){uint fpid;GetWindowThreadProcessId(fg,out fpid);Send(new{kind="foreground",pid=fpid,hwnd=fg.ToInt64()});previousForeground=fg;}
@@ -451,21 +472,25 @@ public static class TextProbe {
                     else{
                         gesture++;long seq=Interlocked.Increment(ref sequence);
                         Send(new{kind="region-read",gesture=gesture,sequence=seq,x=left,y=top,width=width,height=height,px=frameEnd.X,py=frameEnd.Y});
-                        lock(queueLock){job=new Dictionary<string,object>{{"x",left},{"y",top},{"width",width},{"height",height},{"sequence",seq},{"window",0L},{"gesture",gesture}};}ready.Set();
+                        Queue(seq,new Dictionary<string,object>{{"x",left},{"y",top},{"width",width},{"height",height},{"sequence",seq},{"window",0L},{"gesture",gesture}});
                     }
                 }
             }
-            bool held=!frameOn&&((shift&&!ignoreUntilUp)||(gameOn&&gameMode==2));
+            bool held=!frameOn&&((shift&&!ignoreUntilUp)||(gameOn&&gameMode==2));heldNow=held;
             if(p.X!=px||p.Y!=py){Send(new{kind="pointer-move",x=p.X,y=p.Y,game=gameOn});px=p.X;py=p.Y;}
-            if(startGesture){gesture++;Send(new{kind="shift-down",gesture=gesture,x=p.X,y=p.Y,game=gameOn});}
+            if(startGesture){gesture++;pressed=Environment.TickCount;Send(new{kind="shift-down",gesture=gesture,x=p.X,y=p.Y,game=gameOn});}
             bool mouse=(GetAsyncKeyState(0x01)&0x8000)!=0;if(mouse&&!previousMouse&&!gameOn)Send(new{kind="pointer-down",x=p.X,y=p.Y});previousMouse=mouse;
-            if((gesture>0||!hooked)&&(held||startGesture)&&enabled&&(Math.Abs((long)p.X-lx)>Steady||Math.Abs((long)p.Y-ly)>Steady||!previousHeld||startGesture)) {
+            // One read at a time: a read in progress is finished and used, not thrown away at every movement (the reader
+            // could not start the next one earlier anyway). Then, if the pointer moved, the new place is read.
+            bool idle=Interlocked.Read(ref reading)==0,moved=Math.Abs((long)p.X-lx)>Steady||Math.Abs((long)p.Y-ly)>Steady;
+            if((gesture>0||!hooked)&&(held||startGesture)&&enabled&&(startGesture||!previousHeld||(moved&&idle&&unchecked(Environment.TickCount-pressed)>ClickTime))) {
                 long seq=Interlocked.Increment(ref sequence);
                 IntPtr pointed=WindowFromPoint(p);uint pointedPid;GetWindowThreadProcessId(pointed,out pointedPid);long window=GetAncestor(pointed,2).ToInt64();
                 Send(new{kind="cursor",x=p.X,y=p.Y,pid=pointedPid,hwnd=window,shift=true,sequence=seq,gesture=gesture,delegated=ProcessName(pointedPid).Equals("vlc",StringComparison.OrdinalIgnoreCase)});
-                lock(queueLock){job=new Dictionary<string,object>{{"x",p.X},{"y",p.Y},{"sequence",seq},{"window",window},{"gesture",gesture}};}ready.Set();
+                var next=new Dictionary<string,object>{{"x",p.X},{"y",p.Y},{"sequence",seq},{"window",window},{"gesture",gesture}};if(startGesture)next["first"]=true;
+                Interlocked.Exchange(ref leftBehind,null);Queue(seq,next);
                 lx=p.X;ly=p.Y;
-            }
+            }else if(idle){object late=Interlocked.Exchange(ref leftBehind,null);if(late!=null&&enabled)Send(late);}
             if(!held&&(previousHeld||startGesture))Send(new{kind="shift-up",gesture=gesture});previousShift=shift;previousHeld=held;
             // A game may lock the cursor again while the pointer is lent: free it again.
             if(gameOn){RECT clip;if(GetClipCursor(out clip)){int x=GetSystemMetrics(76),y=GetSystemMetrics(77);if(clip.L>x||clip.T>y||clip.R<x+GetSystemMetrics(78)||clip.B<y+GetSystemMetrics(79)){savedClip=clip;hadClip=true;FreeCursor(IntPtr.Zero);}}}
