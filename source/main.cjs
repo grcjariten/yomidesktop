@@ -15,7 +15,7 @@ app.setName('YomiDesktop');app.setPath('userData',path.join(data,'profile'));
 // backgroundThrottling:false it never wakes up again: the popup is drawn but clicks are lost (electron#56379).
 app.commandLine.appendSwitch('disable-features','CalculateNativeWinOcclusion');
 const testMode=process.argv.includes('--self-test');
-let preferences={language:'en',scanKey:'shift',enabled:true,ocrEnabled:true,ankiServer:'http://127.0.0.1:8765',ankiKey:'',ankiDeck:'Yomitan',startAtLogin:false,gamePointer:'hold',gameStrength:'strong'};
+let preferences={language:'en',scanKey:'shift',enabled:true,ocrEnabled:true,ankiServer:'http://127.0.0.1:8765',ankiKey:'',ankiDeck:'Yomitan',startAtLogin:false,gamePointer:'hold',gameStrength:'strong',keepOpen:false};
 const preferencesFile=path.join(data,'preferences.json');
 const hadPreferences=fs.existsSync(preferencesFile);
 try{preferences={...preferences,...JSON.parse(fs.readFileSync(preferencesFile,'utf8'))};}catch{}
@@ -37,7 +37,7 @@ let popupSize={width:400,height:250},scanLength=16,contextExtent=200,requestId=0
 let nativeBusySince=0,watchdog,vlcBridge,lastSourcePid=0,lastSourceWindow=0,lastUnsupported='';
 const ownerRequests=new Map();
 Object.assign(status,phase('phase.start'),{anki:ankiText()});
-const popupSession=new PopupSession({visible:()=>popupVisible(),bounds:()=>popup.getBounds(),close:()=>hidePopup()});
+const popupSession=new PopupSession({visible:()=>popupVisible(),bounds:()=>popup.getBounds(),close:()=>hidePopup(),keepOpen:()=>preferences.keepOpen===true});
 const logFile=path.join(data,'diagnostics.log');
 function log(event,details=''){fs.appendFileSync(logFile,`${new Date().toISOString()} ${event} ${String(details).slice(0,1200)}\n`);}
 function setStatus(update){Object.assign(status,update);if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('desktop:status',status);if(tray)refreshTray();}
@@ -200,7 +200,7 @@ async function lookup(raw){
   try{
     const result=await popup.webContents.executeJavaScript(`window.yomiDesktop.lookup(${JSON.stringify(source)})`);
     if(id!==requestId||result.stale)return;
-    if(!result.count){hidePopup();return;}
+    if(!result.count){if(preferences.keepOpen&&popupVisible())popupSession.empty();else hidePopup();return;}
     const p=screen.screenToDipPoint({x:source.x,y:source.y});
     const a=source.rect?screen.screenToDipRect(null,{x:Math.round(source.rect.x),y:Math.round(source.rect.y),width:Math.round(source.rect.width),height:Math.round(source.rect.height)}):{...p,width:1,height:1};
     const area=screen.getDisplayNearestPoint(p).workArea;
@@ -298,6 +298,7 @@ async function handleCommand(event,name,payload={}){
     case 'toggle':toggleEnabled(payload.enabled);return status;
     case 'game-pointer':{const mode=String(payload.mode);if(!(mode in gameModes))throw new Error(t('err.command'));preferences.gamePointer=mode;savePrefs();sendOwnPids();return true;}
     case 'game-strength':{const value=String(payload.value);if(value!=='strong'&&value!=='light')throw new Error(t('err.command'));preferences.gameStrength=value;savePrefs();sendOwnPids();return true;}
+    case 'keep-open':preferences.keepOpen=Boolean(payload.enabled);savePrefs();return true;
     case 'ocr-toggle':preferences.ocrEnabled=Boolean(payload.enabled);savePrefs();sendOwnPids();setStatus({ocr:ocrText()});return true;
     case 'settings':openEnginePage(`chrome-extension://${extensionId}/settings.html`);return true;
     case 'lookup':return lookup({...payload,source:'YomiDesktop',title:t('manual')});

@@ -15,8 +15,8 @@ function insideHull(points,p){
 }
 
 class PopupSession {
-  constructor({visible,bounds,close,delay=180,schedule=setTimeout,cancel=clearTimeout}){
-    Object.assign(this,{visible,bounds,close,delay,schedule,cancel});
+  constructor({visible,bounds,close,keepOpen=()=>false,delay=180,schedule=setTimeout,cancel=clearTimeout}){
+    Object.assign(this,{visible,bounds,close,keepOpen,delay,schedule,cancel});
     this.active=false;this.pending=false;this.entered=false;this.anchor=null;this.point=null;
     this.origin=null;this.lastShownAnchor=null;this.lastShownOrigin=null;this.drifted=null;
     this.timer=null;this.gesture=0;this.suppressed=null;this.latestSequence=0;this.dismissedThrough=0;
@@ -79,6 +79,8 @@ class PopupSession {
     if(!this.active||!this.point)return;
     if(this.visible()&&contained(this.point,this.bounds())){this.entered=true;this.cancelClose();return;}
     if(!this.entered&&(this.waiting()||this.atSource()||this.onTheWay())){this.cancelClose();return;}
+    // Chosen in the panel: only a click elsewhere, Esc or the key close it, not the pointer moving away.
+    if(this.visible()&&this.keepOpen()){this.cancelClose();return;}
     if(this.timer===null)this.timer=this.schedule(()=>{this.timer=null;this.close();},this.delay);
   }
 }

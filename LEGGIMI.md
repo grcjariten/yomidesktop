@@ -2,7 +2,7 @@
 
 Apri **YomiDesktop.exe** o il collegamento sul desktop. Punta una parola giapponese e premi **Shift**. Il popup usa il motore originale di Yomitan e i tuoi otto dizionari.
 
-Una nuova pressione di **Shift** sulla stessa parola chiude il popup; su un’altra parola cerca quella. Si chiude anche quando allontani il cursore, con **Esc** o facendo clic fuori. Puoi attraversare il piccolo spazio fra la parola e il popup per entrare nella definizione e usare i pulsanti. Piccoli movimenti del cursore e una scansione OCR momentaneamente vuota sullo stesso punto non chiudono più la definizione valida.
+Una nuova pressione di **Shift** sulla stessa parola chiude il popup; su un’altra parola cerca quella. Si chiude anche quando allontani il cursore, con **Esc** o facendo clic fuori. Se preferisci che resti lì anche quando allontani il cursore, accendi **Tieni aperto il popup finché non clicco altrove** nel pannello (di base è spento). Puoi attraversare il piccolo spazio fra la parola e il popup per entrare nella definizione e usare i pulsanti. Piccoli movimenti del cursore e una scansione OCR momentaneamente vuota sullo stesso punto non chiudono più la definizione valida.
 
 Se il puntatore non riesce a prendere una scritta (titoli decorati, lettere storte), tieni premuti **Ctrl+Shift** e muovi il mouse: disegni un riquadro arancione intorno alla scritta. Quando lasci i tasti, l’OCR legge tutto quello che c’è dentro. **Esc** annulla.
 

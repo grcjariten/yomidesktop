@@ -24,7 +24,7 @@ function update(s){
 $('language').replaceChildren(...Object.entries(I18N.languages).map(([code,name])=>new Option(name,code)));
 setLanguage('en');
 host.onStatus(update);
-host.command('status').then(s=>{update(s);$('anki-server').value=s.preferences.ankiServer;$('anki-deck').value=s.preferences.ankiDeck;$('autostart').checked=s.preferences.startAtLogin;$('ocr-toggle').checked=s.preferences.ocrEnabled!==false;$('game-mode').value=s.preferences.gamePointer||'hold';$('game-strength').value=s.preferences.gameStrength||'strong';});
+host.command('status').then(s=>{update(s);$('anki-server').value=s.preferences.ankiServer;$('anki-deck').value=s.preferences.ankiDeck;$('autostart').checked=s.preferences.startAtLogin;$('ocr-toggle').checked=s.preferences.ocrEnabled!==false;$('keep-open').checked=s.preferences.keepOpen===true;$('game-mode').value=s.preferences.gamePointer||'hold';$('game-strength').value=s.preferences.gameStrength||'strong';});
 $('language').onchange=()=>host.command('set-language',{language:$('language').value});
 $('toggle').onchange=()=>host.command('toggle',{enabled:$('toggle').checked});
 const closeKeyMenu=()=>{$('key-menu').hidden=true;$('key-capture').hidden=true;removeEventListener('keydown',captureKey,true);removeEventListener('mousedown',captureMouse,true);};
@@ -50,5 +50,6 @@ $('wizard').onclick=()=>host.command('open-setup');$('perapera').onclick=()=>hos
 $('autostart').onchange=()=>host.command('start-at-login',{enabled:$('autostart').checked});
 $('game-mode').onchange=()=>host.command('game-pointer',{mode:$('game-mode').value});
 $('game-strength').onchange=()=>host.command('game-strength',{value:$('game-strength').value});
+$('keep-open').onchange=()=>host.command('keep-open',{enabled:$('keep-open').checked});
 $('ocr-toggle').onchange=()=>host.command('ocr-toggle',{enabled:$('ocr-toggle').checked});
 for(const [id,action] of [['anki-test','anki-test'],['anki-prepare','anki-prepare']])$(id).onclick=async()=>{const b=$(id);b.disabled=true;$('anki-result').textContent=t('anki.connecting');try{const r=await host.command(action,{server:$('anki-server').value,key:$('anki-key').value,deck:$('anki-deck').value});$('anki-result').textContent=r.ok===false?r.message:t(action==='anki-test'?'anki.answers':'anki.ready');}catch(e){$('anki-result').textContent=e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/,'');}finally{b.disabled=false;}};

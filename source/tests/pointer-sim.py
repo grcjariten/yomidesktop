@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Clicks and movements of a pretend mouse through the real TextProbe.cs, main.cjs and popup-session.cjs (the real mouse,
 # the screen and the installed program are not touched). About 45 s:  python pointer-sim.py <YomiDesktop.exe> [source folder]
+# SIM_ONLY=<text> runs only the trials with that text in the name.
 import sys,re,subprocess,os,json,time,tempfile,shutil
 here=os.path.dirname(os.path.abspath(__file__));app=os.path.abspath(sys.argv[1]);root=os.path.abspath(sys.argv[2] if len(sys.argv)>2 else os.path.join(here,'..'))
 src=os.path.join(root,'native');work_dir=tempfile.mkdtemp(prefix='yomi-sim-');out=os.path.join(work_dir,'TextProbeSim.exe')
@@ -17,7 +18,7 @@ fake='''
     static IntPtr CallNextHookEx(IntPtr h,int c,IntPtr m,IntPtr d){return IntPtr.Zero;}
     static object fakeLock=new object();static int fx=2000,fy=1300,fdelay=150;static IntPtr W=new IntPtr(0x7ffffff0);
     static bool GetCursorPos(out POINT p){lock(fakeLock)p=new POINT{X=fx,Y=fy};return true;}
-    static volatile bool fframe=false;static short GetAsyncKeyState(int k){return fframe&&(k==0x10||k==0x11)?(short)-32768:(short)0;}
+    static volatile bool fframe=false;static volatile int fkey=0;static short GetAsyncKeyState(int k){return fframe&&(k==0x10||k==0x11)||k==fkey&&fkey!=0?(short)-32768:(short)0;}
     static IntPtr WindowFromPoint(POINT p){return W;}
     static IntPtr GetAncestor(IntPtr h,uint f){return h;}
     static IntPtr GetForegroundWindow(){return W;}
@@ -25,6 +26,7 @@ fake='''
     static void Fake(Dictionary<string,object> d){
         if(d.ContainsKey("delay"))fdelay=Convert.ToInt32(d["delay"]);
         if(d.ContainsKey("x"))lock(fakeLock){fx=Convert.ToInt32(d["x"]);fy=Convert.ToInt32(d["y"]);}
+        if(d.ContainsKey("key"))fkey=Convert.ToInt32(d["key"]);
         if(d.ContainsKey("frame"))fframe=Convert.ToBoolean(d["frame"]);
         if(d.ContainsKey("button")){bool down=Convert.ToBoolean(d["button"]);IntPtr m=Marshal.AllocHGlobal(32);for(int i=0;i<8;i++)Marshal.WriteInt32(m,i*4,0);Marshal.WriteInt32(m,8,2<<16);OnMouse(0,new IntPtr(down?0x20B:0x20C),m);Marshal.FreeHGlobal(m);}
     }

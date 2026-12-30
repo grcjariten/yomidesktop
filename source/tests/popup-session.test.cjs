@@ -1,8 +1,8 @@
 const test=require('node:test');const assert=require('node:assert/strict');
 const {PopupSession}=require('../popup-session.cjs');
-function setup(){
+function setup(keepOpen){
   let visible=false,timer=null,closes=0;const bounds={x:10,y:40,width:200,height:100};
-  const session=new PopupSession({visible:()=>visible,bounds:()=>bounds,close:()=>{visible=false;closes++;session.reset();},schedule:fn=>{timer=fn;return fn;},cancel:id=>{if(timer===id)timer=null;}});
+  const session=new PopupSession({visible:()=>visible,bounds:()=>bounds,close:()=>{visible=false;closes++;session.reset();},keepOpen,schedule:fn=>{timer=fn;return fn;},cancel:id=>{if(timer===id)timer=null;}});
   return {session,bounds,get closes(){return closes;},get visible(){return visible;},open(still=true){if(still)session.pointer({x:15,y:15});session.begin({x:15,y:15},{x:10,y:10,width:20,height:20},true);visible=true;session.shown({x:10,y:10,width:20,height:20});},tick(){const fn=timer;timer=null;fn?.();}};
 }
 test('moving out after releasing Shift closes popup',()=>{const t=setup();t.open();t.session.pointer({x:400,y:400});assert(t.visible);t.tick();assert(!t.visible);assert.equal(t.closes,1);});
@@ -28,3 +28,8 @@ test('a press while nothing is visible yet is a new look, not a close',()=>{cons
 test('with the popup open, a press on another word looks it up, inside the popup it only closes',()=>{const t=setup();t.open();t.session.shiftDown(1,{x:80,y:20});assert(!t.visible);t.session.noteScan(1);assert(t.session.accepts({gesture:1,sequence:1}));
   t.open();t.session.shiftDown(2,{x:80,y:80});assert(!t.visible);assert(!t.session.accepts({gesture:2,sequence:2}));});
 test('after the pointer has been inside, the way back does not keep the popup',()=>{const t=setup();t.open();t.session.pointer({x:50,y:60});t.tick();t.session.pointer({x:50,y:35});t.tick();assert(!t.visible);});
+test('keep open: the pointer moving away does not close it, turning the choice off does',()=>{let keep=true;const t=setup(()=>keep);t.open();t.session.pointer({x:900,y:900});t.tick();assert(t.visible);
+  t.session.pointer({x:50,y:60});t.session.pointer({x:900,y:900});t.tick();assert(t.visible);keep=false;t.session.pointer({x:901,y:900});t.tick();assert(!t.visible);});
+test('keep open: a press on its word closes it, a press elsewhere is a new look, a lost search is still dropped',()=>{const t=setup(()=>true);t.open();t.session.shiftDown(1,{x:15,y:15});assert(!t.visible);
+  t.open();t.session.pointer({x:900,y:900});t.session.shiftDown(2,{x:900,y:900});assert(!t.visible);t.session.noteScan(9);assert(t.session.accepts({gesture:2,sequence:9}));
+  t.session.begin({x:900,y:900});t.session.pointer({x:400,y:400});t.tick();assert(!t.session.active);});

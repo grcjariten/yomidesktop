@@ -1,3 +1,20 @@
+# Popup che resta aperto — 30 dicembre 2026
+
+Nuova scelta nel pannello, spenta di base, chiesta nella segnalazione [#2](https://github.com/grcjariten/yomidesktop/issues/2): **Tieni aperto il popup finché non clicco altrove**, come fa Yomitan nel browser. Da spenta tutto funziona come prima.
+
+| Prova (`tests/pointer-sim.py`, mouse finto) con la scelta accesa | Risultato |
+| --- | --- |
+| Mouse portato lontano: resta aperto; clic altrove o Esc: si chiude | 6/6 |
+| Clic dentro il popup: resta aperto | 3/3 |
+| Tasto su un’altra parola: cerca quella | 6/6 |
+| Tasto tenuto su una parola senza risultati e poi sul vuoto: resta la parola di prima | 3/3 |
+| Scelta spenta di nuovo: il mouse lontano lo chiude | 3/3 |
+| Tutte le prove, comprese quelle di prima con la scelta spenta | 178/178 |
+| Prove automatiche | 28/28 |
+| Pannello vero: parte spenta, si salva, resta dopo la ricarica, testo in inglese e italiano | ok |
+
+Togliendo apposta il codice nuovo le stesse prove falliscono (0/21). Non provato a mano con il mouse vero.
+
 # Pulsanti del popup sordi dopo la prima ricerca — 29 dicembre 2026
 
 Segnalazione [#2](https://github.com/grcjariten/yomidesktop/issues/2) su GitHub: dopo la prima ricerca i pulsanti del popup non rispondevano più e il testo non si poteva selezionare. Causa: il popup chiuso viene parcheggiato fuori dallo schermo; Chromium lo crede coperto, spegne la parte che riceve i clic e, con `focusable:false` e `backgroundThrottling:false`, non la riaccende più ([electron#56379](https://github.com/electron/electron/issues/56379)). Con lo schermo al 125% il difetto non si vedeva: l'arrotondamento delle misure ridimensionava il popup di un pixel e lo risvegliava per caso. Ora YomiDesktop spegne quel controllo di Chromium (`CalculateNativeWinOcclusion`).
